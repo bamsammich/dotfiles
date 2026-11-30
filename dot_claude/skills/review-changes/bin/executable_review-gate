@@ -18,7 +18,7 @@ reviewed its patch on the same tree. A rebase, a cascade up a stack, a
 re-split, a reorder or a merged bottom branch then asks for review of new or
 changed patches only. A fix-required holds the failed commit, and any patch
 copy of it, unreviewed until a later pass from that reviewer answers it with
-the fix present on the same branch (held_by_findings). A branch longer than MAX_COMMITS fails closed.
+every patch it reviewed present on the same branch (held_by_findings). A branch longer than MAX_COMMITS fails closed.
 
 ~/.claude/review-gate-policy.json names the reviewers. A reviewer is an agent
 type, and the agent's report must open with the REPO, REVIEWED and VERDICT
@@ -288,27 +288,43 @@ def recorded_at(m, role):
     return None
 
 
-def answers_finding(seq, pid, above):
-    """Whether a pass's sequence vouches for a fix above a failed patch: pid
-    sits at some position in seq, and every patch the pass reviewed after it
-    is among above, the patches on this branch above the failed copy. A pass
-    whose sequence runs past what this branch carries, such as one whose fix
-    commit was dropped or one on a sibling branch, does not vouch for it."""
-    return any(p == pid and all(q in above for q in seq[i + 1:]) for i, p in enumerate(seq))
+def answers_finding(seq, pid, below, above, landed=frozenset()):
+    """Whether a pass's sequence vouches for a failed patch on this branch:
+    pid sits at some position in seq, every patch the pass reviewed before it
+    is on this branch below the failed copy (below), and every patch after it
+    is on this branch above the copy (above). A patch in landed, which reached
+    the default branch since the pass, counts as present either way. A pass
+    whose reviewed code differs from this branch anywhere, such as one whose
+    fix was dropped, folded into a lower commit, or sits on a sibling branch,
+    does not vouch for it."""
+    return any(p == pid and all(q in below or q in landed for q in seq[:i])
+               and all(q in above or q in landed for q in seq[i + 1:]) for i, p in enumerate(seq))
 
 
-def held_by_findings(repo, span, shas, pids, covered, seqs):
+@lru_cache(maxsize=None)
+def landed_since(repo, sha, ref):
+    """Patch ids that reached the default branch since sha forked from it."""
+    fork = git(repo, "merge-base", sha, ref) if ref else None
+    return frozenset(patch_ids(repo, [f"{fork}..{ref}"]).values()) if fork else frozenset()
+
+
+def held_by_findings(repo, span, shas, pids, covered, seqs, ref=None):
     """Covered commits that a fix-required still holds unreviewed.
 
     A fix-required from reviewer r, recorded at time t on commit F, holds F,
     and any commit on this branch that carries F's patch, until some pass with
-    a pass from r recorded after t answers it. A pass answers it when F's patch
-    sits in the pass's sequence and every patch after it there is also on this
-    branch above the held copy (answers_finding), or when the pass is a commit
-    on this branch at or above the held copy. So a pass recorded before the
-    finding answers nothing, a pass at the top of a stack stops covering a
-    lower commit whose round failed afterwards, a fix that a replay dropped
-    stops answering, and a fix on a sibling branch answers nothing here. A
+    a pass from r recorded after t answers it. A pass answers it when it is a
+    commit on this branch at or above the held copy, or when every patch in its
+    sequence is on this branch in place: those before F's patch below the
+    copy, those after it above, and any that has since landed on the default
+    branch ref counts as present (answers_finding). So a pass recorded before
+    the finding answers nothing, a pass at the top of a stack stops covering a
+    lower commit whose round failed afterwards, and a fix that a replay
+    dropped, that was folded into a lower commit this branch lacks, or that
+    sits on a sibling branch answers nothing here. Cutting a reviewed branch
+    below its top asks for F again, since the pass's top is not on the cut
+    branch. Ordinary coverage stays plain patch membership; only commits
+    carrying a fix-required need the whole sequence in place. A
     verdict with no readable time answers nothing, and a tie answers nothing.
     Only reviewers the repository requires count. shas is the branch's
     commits, newest first."""
@@ -324,7 +340,8 @@ def held_by_findings(repo, span, shas, pids, covered, seqs):
     check_deadline()
     if pids is None:
         pids = patch_ids(repo, span)
-    failed_pids = patch_ids(repo, ["--no-walk=unsorted", "--ignore-missing", *sorted({f for f, _, _ in found})])
+    failed_pids = patch_ids(repo, ["--no-walk=unsorted", "--ignore-missing", *sorted({f for f, _, _ in found})],
+                            cap=False)
     on_branch = set(pids.values())
     found = [(f, r, t) for f, r, t in found if f in covered or failed_pids.get(f) in on_branch]
     if not found:
@@ -345,9 +362,17 @@ def held_by_findings(repo, span, shas, pids, covered, seqs):
         for x in targets:
             check_deadline()
             above = {pids[y] for y in shas if order[y] < order[x] and y in pids}
-            if not any((pids.get(x) and answers_finding(seq_of.get(p, []), pids[x], above)) or p == x or
-                       (p in branch and git(repo, "merge-base", "--is-ancestor", x, p) is not None)
-                       for p in later):
+            below = {pids[y] for y in shas if order[y] > order[x] and y in pids}
+
+            def answered(p):
+                if p == x or (p in branch and git(repo, "merge-base", "--is-ancestor", x, p) is not None):
+                    return True
+                seq = seq_of.get(p, [])
+                if not pids.get(x) or pids[x] not in seq:
+                    return False
+                return answers_finding(seq, pids[x], below, above) or \
+                    answers_finding(seq, pids[x], below, above, landed_since(repo, p, ref))
+            if not any(answered(p) for p in later):
                 out.add(x)
     return out
 
@@ -428,11 +453,13 @@ def round_size(repo, shas):
 MAX_COMMITS = 500
 
 
-def patch_ids(repo, span):
+def patch_ids(repo, span, cap=True):
     """sha -> patch id for each commit in span that has a diff, oldest first.
     Merges and empty commits get none. --verbatim keeps whitespace, so a
-    whitespace-only change reads as a new patch."""
-    log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--reverse", f"--max-count={MAX_COMMITS}",
+    whitespace-only change reads as a new patch. cap limits it to the newest
+    MAX_COMMITS commits."""
+    limit = [f"--max-count={MAX_COMMITS}"] if cap else []
+    log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--reverse", *limit,
                           "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
                           "--format=commit %H", *span],
                          capture_output=True)
@@ -602,7 +629,7 @@ def status(repo, head="HEAD"):
             timed_out.append("tree")
     covered = (below | matched) & set(shas)
     try:
-        held = held_by_findings(repo, span, shas, pids, covered, seqs)
+        held = held_by_findings(repo, span, shas, pids, covered, seqs, ref)
     except OutOfTime:
         # Unchecked, a fix-required could sit on any covered commit or a patch
         # copy of one, so none of them counts as covered.

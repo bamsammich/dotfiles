@@ -393,6 +393,34 @@ expect "an upper branch not rebased onto its sibling's fix is not passed" false 
 expect "the failed commit asks for review on the upper branch" "$SF" "$(lst s2 | jq -r '.unreviewed | join(",")')"
 expect "the staff reviewer is required for it" true \
   "$(lst s2 | jq -r '.required_roles | index("staff-reviewer") != null')"
+# A fix folded into the commit below the failed one keeps the failed patch.
+# The fixed lower branch's pass reviewed [A', F]; an upper branch that still
+# has the old A is not answered by it.
+q "$LT" checkout -b u1 main; echo 'def run(x): eval(x)' > "$LT/helper"; q "$LT" add helper; q "$LT" commit -m A
+echo 'run(input)' > "$LT/use"; q "$LT" add use; q "$LT" commit -m F
+UF="$(git -C "$LT" rev-parse u1)"
+q "$LT" checkout -b u2; echo h > "$LT/uh"; q "$LT" add uh; q "$LT" commit -m H
+verdicts "$(git -C "$LT" rev-parse u2)" pass security-reviewer staff-reviewer intent-reviewer
+verdicts "$UF" fix-required security-reviewer
+q "$LT" checkout -q u1; q "$LT" reset -q --hard u1~1
+echo 'def run(x): safe(x)' > "$LT/helper"; q "$LT" commit -q --amend -am A; q "$LT" cherry-pick "$UF"
+expect "the folded fix keeps the failed patch" "$(git -C "$LT" show "$UF" | git patch-id --verbatim | cut -d' ' -f1)" \
+  "$(git -C "$LT" show u1 | git patch-id --verbatim | cut -d' ' -f1)"
+verdicts "$(git -C "$LT" rev-parse u1)" pass security-reviewer staff-reviewer intent-reviewer
+expect "the lower branch with the folded fix passes" true "$(lst u1 | jq -r .passed)"
+expect "an upper branch without the folded fix is not passed" false "$(lst u2 | jq -r .passed)"
+expect "the failed commit asks for review above the unfixed bottom" "$UF" "$(lst u2 | jq -r '.unreviewed | join(",")')"
+# Cutting a reviewed branch at its fix: A, F, G from A, F, G, H that passed at
+# H. The pass reviewed H too, which the cut branch lacks, so F asks again.
+q "$LT" checkout -b cut main; echo a > "$LT/cA"; q "$LT" add cA; q "$LT" commit -m A
+echo 'eval($input)' > "$LT/cF"; q "$LT" add cF; q "$LT" commit -m F; CF="$(git -C "$LT" rev-parse cut)"
+verdicts "$CF" fix-required security-reviewer
+echo safe > "$LT/cF"; q "$LT" commit -am G; echo h > "$LT/cH"; q "$LT" add cH; q "$LT" commit -m H
+verdicts "$(git -C "$LT" rev-parse cut)" pass security-reviewer staff-reviewer intent-reviewer
+q "$LT" checkout -q -b cut-bottom cut~1
+expect "a branch cut below the pass that cleared a finding asks for the failed commit" "$CF" \
+  "$(lst cut-bottom | jq -r '.unreviewed | join(",")')"
+
 # A copy of a failed commit, answered by a later pass above it on its own
 # branch. Out of time, the copy is held rather than let through.
 q "$LT" checkout -b z1 main; q "$LT" cherry-pick "$(git -C "$LT" rev-parse p1)"
@@ -401,6 +429,26 @@ verdicts "$(git -C "$LT" rev-parse z1)" pass security-reviewer staff-reviewer in
 expect "a later pass above a failed copy on its branch answers it" true "$(lst z1 | jq -r .passed)"
 expect "out of time, a failed copy covered by ancestry is held" false \
   "$(git -C "$LT" checkout -q z1; REVIEW_GATE_DEADLINE=0 "$G" status "$LT" | jq -r .passed)"
+
+# A bottom patch that landed on the default branch still counts as present:
+# A, F, G, H passed at H after the finding on F, A merged by rebase, and the
+# rest rebased onto main. The pass still answers F's copy.
+R="$T/landed-finding"
+git init -q --bare "$R.git"; git clone -q "$R.git" "$R" 2>/dev/null
+q "$R" commit --allow-empty -m init; q "$R" push origin HEAD:main; q "$R" remote set-head origin main
+lrec() { for role in "${@:3}"; do printf 'REPO: %s\nREVIEWED: %s\nVERDICT: %s\n' "$R" "$1" "$2" |
+  jq -Rs --arg t "$role" '{agent_type:$t, last_assistant_message:.}' | "$G" record 2>/dev/null; done; }
+q "$R" checkout -b lf; echo a > "$R/a"; q "$R" add a; q "$R" commit -m A
+echo 'eval($input)' > "$R/f"; q "$R" add f; q "$R" commit -m F
+lrec "$(git -C "$R" rev-parse lf)" fix-required security-reviewer
+echo safe > "$R/f"; q "$R" commit -am G; echo h > "$R/h"; q "$R" add h; q "$R" commit -m H
+lrec "$(git -C "$R" rev-parse lf)" pass security-reviewer staff-reviewer intent-reviewer
+q "$R" checkout -q -b landing origin/main; GIT_COMMITTER_DATE=2001-01-01T00:00:00 q "$R" cherry-pick lf~3
+q "$R" push origin landing:main; q "$R" fetch -q origin
+q "$R" checkout -q -b lf2 origin/main
+GIT_COMMITTER_DATE=2001-01-01T00:00:00 q "$R" cherry-pick lf~2 lf~1 lf
+expect "a pass whose bottom patch landed still answers the failed copy" true \
+  "$("$G" status "$R" | jq -r .passed)"
 
 # A conflict resolved by hand in the middle of a reviewed branch: only the
 # commit whose patch changed asks for review.
