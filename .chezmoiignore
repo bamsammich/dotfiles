@@ -38,3 +38,5 @@ key.txt.age
 !install-packages.sh
 !bootstrap-yay.sh
 {{ end }}
+
+**/__pycache__/**
