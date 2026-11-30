@@ -195,7 +195,7 @@ if jq -e 'has("perf-reviewer")' "$(git -C "$W" rev-parse --path-format=absolute 
 else echo "ok    a reviewer the policy does not name is not recorded"; fi
 
 # Anything malformed falls back to the default list.
-for bad in '{"repos": ' '[]' '{"reviewers": "security-reviewer"}' \
+for bad in '{"repos": ' '[]' '{"reviewers": "security-reviewer"}' '{"reviewers": []}' \
            "{\"repos\": {\"$TOP\": {\"skip\": \"staff-reviewer\"}}}" \
            "{\"repos\": {\"$TOP\": {\"skip\": [\"staff-reviewer\"], \"add\": [1]}}}"; do
   pol "$bad"
@@ -206,7 +206,9 @@ done
 
 # A path key covers one checkout; a URL key matches every shape git accepts.
 pol "{\"repos\": {\"$TOP\": {\"skip\": [\"staff-reviewer\"]}}}"
-HOME="$T/home" check deny  "git push -u upstream main" "$T/w2"
+git -C "$W" worktree add -q "$T/wt" sec-only 2>/dev/null || { echo "FAIL  could not create worktree"; fails=$((fails+1)); }
+HOME="$T/home" check allow "git push origin sec-only"
+HOME="$T/home" check deny  "git push origin sec-only" "$T/wt"
 for url in ssh://git@github.com/o/r git@github.com:o/r.git https://github.com/o/r.git https://GitHub.com/o/r/; do
   q "$W" remote set-url origin "$url"
   pol '{"repos": {"github.com/o/r": {"skip": ["staff-reviewer"]}}}'

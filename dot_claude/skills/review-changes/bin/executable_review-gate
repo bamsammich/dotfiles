@@ -22,8 +22,12 @@ lines:
    "repos": {"github.com/owner/name": {"add": ["perf-reviewer"],
                                        "skip": ["staff-reviewer"]}}}
 
-`reviewers` is the default list. A repository entry adds to it and skips from
-it; skipping every reviewer turns the gate off for that repository. A key is
+`reviewers` is the default list; an empty one counts as malformed, since
+.review-gate-off is the switch for turning the gate off everywhere. A
+repository entry adds to it and skips from it, and skipping every reviewer
+turns the gate off for that repository. `security` and `staff` are reserved:
+markers written under those old names count for security-reviewer and
+staff-reviewer. A key is
 the repository's origin URL without scheme, user or `.git` (the host lowercase,
 owner and name in the URL's case), or its absolute top-level path as
 `git rev-parse --show-toplevel` prints it, which covers that one checkout and
@@ -107,7 +111,7 @@ def policy():
         return DEFAULT_REVIEWERS, {}
     default = names(p.get("reviewers"))
     repos = p.get("repos")
-    return (tuple(default) if default is not None else DEFAULT_REVIEWERS,
+    return (tuple(default) if default else DEFAULT_REVIEWERS,
             repos if isinstance(repos, dict) else {})
 
 

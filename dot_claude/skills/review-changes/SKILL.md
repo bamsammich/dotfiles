@@ -41,4 +41,4 @@ The helper lives at `~/.claude/skills/review-changes/bin/review-gate`. After cha
 - When a blocking finding looks wrong, ask the user. Never argue around it, and never write files under `review-gate/` yourself.
 - Only the user turns the gate off, with `touch ~/.claude/.review-gate-off`. Never create that file.
 - Only the user changes `~/.claude/review-gate-policy.json`. Never edit it, or a repository's `origin` URL, to get a push through. When the user asks to add or skip a reviewer, change the file through the dotfiles repository, where it is reviewed like any other change.
-- A reviewer added to the policy needs an agent definition in `~/.claude/agents/` whose report opens with the `REPO`, `REVIEWED` and `VERDICT` lines, the way `security-reviewer.md` does. Without them the hook records nothing and the push stays blocked.
+- A reviewer added to the policy needs an agent definition in `~/.claude/agents/` whose report opens with the `REPO`, `REVIEWED` and `VERDICT` lines, the way `security-reviewer.md` does. Without them the hook records nothing and the push stays blocked. Do not name a reviewer `security` or `staff`, which are reserved for old markers.
