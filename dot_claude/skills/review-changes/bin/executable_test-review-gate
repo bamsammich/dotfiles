@@ -410,16 +410,34 @@ verdicts "$(git -C "$LT" rev-parse u1)" pass security-reviewer staff-reviewer in
 expect "the lower branch with the folded fix passes" true "$(lst u1 | jq -r .passed)"
 expect "an upper branch without the folded fix is not passed" false "$(lst u2 | jq -r .passed)"
 expect "the failed commit asks for review above the unfixed bottom" "$UF" "$(lst u2 | jq -r '.unreviewed | join(",")')"
-# Cutting a reviewed branch at its fix: A, F, G from A, F, G, H that passed at
-# H. The pass reviewed H too, which the cut branch lacks, so F asks again.
+# Cutting a reviewed branch: A, F, G from A, F, G, H that passed at H. The
+# cut is the start of the pass's sequence through the fix, so F is answered.
+# A cut that ends at F has nothing after it to show the fix, so F asks again.
 q "$LT" checkout -b cut main; echo a > "$LT/cA"; q "$LT" add cA; q "$LT" commit -m A
 echo 'eval($input)' > "$LT/cF"; q "$LT" add cF; q "$LT" commit -m F; CF="$(git -C "$LT" rev-parse cut)"
 verdicts "$CF" fix-required security-reviewer
 echo safe > "$LT/cF"; q "$LT" commit -am G; echo h > "$LT/cH"; q "$LT" add cH; q "$LT" commit -m H
 verdicts "$(git -C "$LT" rev-parse cut)" pass security-reviewer staff-reviewer intent-reviewer
 q "$LT" checkout -q -b cut-bottom cut~1
-expect "a branch cut below the pass that cleared a finding asks for the failed commit" "$CF" \
-  "$(lst cut-bottom | jq -r '.unreviewed | join(",")')"
+expect "a branch cut at the fix below the pass that cleared a finding passes" true \
+  "$(lst cut-bottom | jq -r .passed)"
+q "$LT" checkout -q -b cut-at-f cut~2
+expect "a branch that ends at the failed commit asks for it" "$CF" \
+  "$(lst cut-at-f | jq -r '.unreviewed | join(",")')"
+
+# A stack whose top round failed F on the lower branch: the fix lands on the
+# lower branch, the top is cascaded onto it and passes. The lower branch is
+# the start of that pass's sequence through the fix, so it passes too.
+q "$LT" checkout -b w1 main; echo a > "$LT/wA"; q "$LT" add wA; q "$LT" commit -m A
+echo 'eval($x)' > "$LT/wF"; q "$LT" add wF; q "$LT" commit -m F; WF="$(git -C "$LT" rev-parse w1)"
+q "$LT" checkout -b w2; echo h > "$LT/wH"; q "$LT" add wH; q "$LT" commit -m H
+verdicts "$WF" fix-required security-reviewer
+verdicts "$WF" pass staff-reviewer intent-reviewer
+q "$LT" checkout -q w1; echo safe > "$LT/wF"; q "$LT" commit -qam G
+q "$LT" checkout -q w2; q "$LT" rebase -q w1
+verdicts "$(git -C "$LT" rev-parse w2)" pass security-reviewer staff-reviewer intent-reviewer
+expect "the cascaded top of the stack passes" true "$(lst w2 | jq -r .passed)"
+expect "the lower branch passes on the top's pass after its fix" true "$(lst w1 | jq -r .passed)"
 
 # A copy of a failed commit, answered by a later pass above it on its own
 # branch. Out of time, the copy is held rather than let through.
@@ -448,6 +466,27 @@ q "$R" push origin landing:main; q "$R" fetch -q origin
 q "$R" checkout -q -b lf2 origin/main
 GIT_COMMITTER_DATE=2001-01-01T00:00:00 q "$R" cherry-pick lf~2 lf~1 lf
 expect "a pass whose bottom patch landed still answers the failed copy" true \
+  "$("$G" status "$R" | jq -r .passed)"
+
+# A squash-merged bottom: s1 = [A1, A2] squash-merges into main, and s2's F
+# and its fix G are rebased onto it. The squash patch matches no reviewed
+# patch, but F's new parent has the tree A2 had, so the pass still answers F.
+R="$T/squash-finding"
+git init -q --bare "$R.git"; git clone -q "$R.git" "$R" 2>/dev/null
+q "$R" commit --allow-empty -m init; q "$R" push origin HEAD:main; q "$R" remote set-head origin main
+srec2() { for role in "${@:3}"; do printf 'REPO: %s\nREVIEWED: %s\nVERDICT: %s\n' "$R" "$1" "$2" |
+  jq -Rs --arg t "$role" '{agent_type:$t, last_assistant_message:.}' | "$G" record 2>/dev/null; done; }
+q "$R" checkout -b sq1 origin/main; echo a1 > "$R/a1"; q "$R" add a1; q "$R" commit -m A1
+echo a2 > "$R/a2"; q "$R" add a2; q "$R" commit -m A2
+q "$R" checkout -b sq2; echo 'eval($x)' > "$R/f"; q "$R" add f; q "$R" commit -m F
+srec2 "$(git -C "$R" rev-parse sq2)" fix-required security-reviewer
+echo safe > "$R/f"; q "$R" commit -am G
+srec2 "$(git -C "$R" rev-parse sq2)" pass security-reviewer staff-reviewer intent-reviewer
+q "$R" checkout -q -b sqland origin/main; q "$R" merge --squash sq1; q "$R" commit -m "squash sq1"
+q "$R" push origin sqland:main; q "$R" fetch -q origin
+q "$R" checkout -q sq2; q "$R" rebase -q --onto origin/main sq1
+expect "the fix survives the rebase onto the squash" safe "$(cat "$R/f")"
+expect "a stack whose bottom squash-merged still answers the finding above it" true \
   "$("$G" status "$R" | jq -r .passed)"
 
 # A conflict resolved by hand in the middle of a reviewed branch: only the

@@ -18,7 +18,8 @@ reviewed its patch on the same tree. A rebase, a cascade up a stack, a
 re-split, a reorder or a merged bottom branch then asks for review of new or
 changed patches only. A fix-required holds the failed commit, and any patch
 copy of it, unreviewed until a later pass from that reviewer answers it with
-every patch it reviewed present on the same branch (held_by_findings). A branch longer than MAX_COMMITS fails closed.
+its reviewed patches in place on the same branch, or with the branch as the
+start of its sequence through the fix (held_by_findings). A branch longer than MAX_COMMITS fails closed.
 
 ~/.claude/review-gate-policy.json names the reviewers. A reviewer is an agent
 type, and the agent's report must open with the REPO, REVIEWED and VERDICT
@@ -288,24 +289,45 @@ def recorded_at(m, role):
     return None
 
 
-def answers_finding(seq, pid, below, above, landed=frozenset()):
-    """Whether a pass's sequence vouches for a failed patch on this branch:
-    pid sits at some position in seq, every patch the pass reviewed before it
-    is on this branch below the failed copy (below), and every patch after it
-    is on this branch above the copy (above). A patch in landed, which reached
-    the default branch since the pass, counts as present either way. A pass
-    whose reviewed code differs from this branch anywhere, such as one whose
-    fix was dropped, folded into a lower commit, or sits on a sibling branch,
-    does not vouch for it."""
-    return any(p == pid and all(q in below or q in landed for q in seq[:i])
-               and all(q in above or q in landed for q in seq[i + 1:]) for i, p in enumerate(seq))
+def answers_finding(seq, i, mine, ix, landed=frozenset(), same_base=lambda: False):
+    """Whether a pass vouches for the failed patch at seq[i], whose copy on
+    this branch is mine[ix]. seq is the pass's patch ids and mine this
+    branch's, both oldest first. A patch in landed reached the default branch
+    since the pass and counts as present wherever it sat.
+
+    The patches the pass reviewed before the failed one must be on this
+    branch below the copy, or the copy's parent must have the same tree as
+    the commit below the failed one in the pass (same_base), as after a
+    squash merge of the branch below. Then one of two holds:
+
+    - Full sequence: every patch the pass reviewed after the failed one is on
+      this branch above the copy.
+    - Prefix: this branch is the start of the pass's sequence, in order,
+      through at least one patch after the failed one, as for a lower branch
+      of a stack reviewed at its top. A fix placed above this branch's head
+      is then not required here.
+
+    A dropped fix, a fix on a sibling branch, or one folded into a lower
+    commit this branch lacks breaks both, and a branch that ends at the
+    failed patch has nothing after it to show the fix."""
+    before, after = seq[:i], seq[i + 1:]
+    mine_before, mine_after = mine[:ix], mine[ix + 1:]
+    in_place = all(q in mine_before or q in landed for q in before)
+    if not in_place and not same_base():
+        return False
+    if all(q in mine_after or q in landed for q in after):
+        return True
+    rest = [q for q in after if q not in landed]
+    if not mine_after or rest[:len(mine_after)] != mine_after:
+        return False
+    return [q for q in before if q not in landed] == mine_before or same_base()
 
 
 @lru_cache(maxsize=None)
 def landed_since(repo, sha, ref):
     """Patch ids that reached the default branch since sha forked from it."""
     fork = git(repo, "merge-base", sha, ref) if ref else None
-    return frozenset(patch_ids(repo, [f"{fork}..{ref}"]).values()) if fork else frozenset()
+    return frozenset(patch_ids(repo, [f"{fork}..{ref}"], cap=False).values()) if fork else frozenset()
 
 
 def held_by_findings(repo, span, shas, pids, covered, seqs, ref=None):
@@ -314,17 +336,20 @@ def held_by_findings(repo, span, shas, pids, covered, seqs, ref=None):
     A fix-required from reviewer r, recorded at time t on commit F, holds F,
     and any commit on this branch that carries F's patch, until some pass with
     a pass from r recorded after t answers it. A pass answers it when it is a
-    commit on this branch at or above the held copy, or when every patch in its
-    sequence is on this branch in place: those before F's patch below the
-    copy, those after it above, and any that has since landed on the default
-    branch ref counts as present (answers_finding). So a pass recorded before
-    the finding answers nothing, a pass at the top of a stack stops covering a
-    lower commit whose round failed afterwards, and a fix that a replay
-    dropped, that was folded into a lower commit this branch lacks, or that
-    sits on a sibling branch answers nothing here. Cutting a reviewed branch
-    below its top asks for F again, since the pass's top is not on the cut
-    branch. Ordinary coverage stays plain patch membership; only commits
-    carrying a fix-required need the whole sequence in place. A
+    commit on this branch at or above the held copy, or when its sequence
+    matches this branch around F's patch as answers_finding describes: the
+    whole sequence in place, or this branch as the start of the sequence
+    through at least one patch after F's. Patches that have since landed on
+    the default branch ref count as present, and a squash-merged bottom counts
+    by tree. So a pass recorded before the finding answers nothing, a pass at
+    the top of a stack stops covering a lower commit whose round failed
+    afterwards, and a fix that a replay dropped, that was folded into a lower
+    commit this branch lacks, or that sits on a sibling branch answers
+    nothing here. A lower branch of a stack passes on the top's later pass,
+    and a branch that ends at F asks for F again. The one gap accepted: a fix
+    placed on a branch above F's own branch is not required on F's branch.
+    Ordinary coverage stays plain patch membership; only commits carrying a
+    fix-required need this. A
     verdict with no readable time answers nothing, and a tie answers nothing.
     Only reviewers the repository requires count. shas is the branch's
     commits, newest first."""
@@ -348,9 +373,12 @@ def held_by_findings(repo, span, shas, pids, covered, seqs, ref=None):
         return set()
     if seqs is None:
         seqs = reviewed_sequences(repo)
-    seq_of = {sha: [pid for _, pid in commits] for sha, commits in seqs}
+    pairs_of = dict(seqs)
     branch = set(shas)
-    order = {sha: i for i, sha in enumerate(shas)}  # a smaller index sits above
+    oldest_first = [y for y in reversed(shas) if y in pids]
+    mine = [pids[y] for y in oldest_first]
+    mine_index = {y: k for k, y in enumerate(oldest_first)}
+    tree_of = {}
     out = set()
     for f, role, t in found:
         fpid = failed_pids.get(f)
@@ -361,17 +389,34 @@ def held_by_findings(repo, span, shas, pids, covered, seqs, ref=None):
             [p for p, m in passes if verdict(m, role) == "pass" and (recorded_at(m, role) or t) > t]
         for x in targets:
             check_deadline()
-            above = {pids[y] for y in shas if order[y] < order[x] and y in pids}
-            below = {pids[y] for y in shas if order[y] > order[x] and y in pids}
+            ix = mine_index.get(x)
 
             def answered(p):
                 if p == x or (p in branch and git(repo, "merge-base", "--is-ancestor", x, p) is not None):
                     return True
-                seq = seq_of.get(p, [])
-                if not pids.get(x) or pids[x] not in seq:
+                pairs = pairs_of.get(p, [])
+                seq = [pid for _, pid in pairs]
+                idxs = [i for i, q in enumerate(seq) if q == pids.get(x)]
+                if ix is None or not idxs:
                     return False
-                return answers_finding(seq, pids[x], below, above) or \
-                    answers_finding(seq, pids[x], below, above, landed_since(repo, p, ref))
+
+                def same_base(i):
+                    if i == 0:
+                        return False
+                    if x not in tree_of:
+                        tree_of.update(trees(repo, [x]))
+                    below = pairs[i - 1][0]
+                    if below not in tree_of:
+                        tree_of.update(trees(repo, [below]))
+                    mine_t, theirs = tree_of.get(x), tree_of.get(below)
+                    return bool(mine_t and theirs and mine_t[0] and mine_t[0] == theirs[1])
+
+                def any_i(landed):
+                    return any(answers_finding(seq, i, mine, ix, landed, lambda i=i: same_base(i)) for i in idxs)
+                if any_i(frozenset()):
+                    return True
+                check_deadline()
+                return any_i(landed_since(repo, p, ref))
             if not any(answered(p) for p in later):
                 out.add(x)
     return out
