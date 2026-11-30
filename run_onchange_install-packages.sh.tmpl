@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+set -eu
 
 {{ if eq .chezmoi.os "darwin" -}}
 # .Brewfile hash: {{ includeTemplate "dot_Brewfile.tmpl" (dict "chezmoi" .chezmoi "global" .global "homebrew" .homebrew) | sha256sum }}
