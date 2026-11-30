@@ -1,5 +1,5 @@
 {
-  "reviewers": ["security-reviewer", "staff-reviewer", "intent-reviewer"],
+  "reviewers": ["security-reviewer", "staff-reviewer"],
   "repos": {
     "github.com/bamsammich/dotfiles": {"skip": ["staff-reviewer"]}
   }

@@ -570,13 +570,16 @@ expect "a malformed deadline setting still lets the gate decide" deny \
   "$(jq -n --arg c "git push origin unreviewed" --arg cwd "$W" '{tool_name:"Bash",tool_input:{command:$c},cwd:$cwd}' |
     REVIEW_GATE_DEADLINE=10s "$G" gate 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision // empty')"
 
-# Who a round needs, by size and kind: over 50 lines, every reviewer; up to
-# 50, security and staff; up to 50 of tests or docs alone, staff.
+# Who a round needs, by size and kind, under a policy that names the optional
+# intent reviewer: over 50 lines, every reviewer; up to 50, security and
+# staff; up to 50 of tests or docs alone, staff.
 TR="$T/tiers"; git clone -q "$T/origin" "$TR" 2>/dev/null; q "$TR" checkout -b tiers
 roles() { "$G" status "$TR" | jq -r '.required_roles | map(sub("-reviewer$"; "")) | join(",")'; }
 rec() { printf 'REPO: %s\nREVIEWED: %s\nVERDICT: pass\n' "$TR" "$(git -C "$TR" rev-parse HEAD)" |
   jq -Rs --arg t "$1" '{agent_type:$t, last_assistant_message:.}' | "$G" record; }
 seq 1 60 > "$TR/app.go"; q "$TR" add app.go; q "$TR" commit -m code
+expect "with no policy naming it, a big round does not ask for intent" "security,staff" "$(roles)"
+printf '{"reviewers": ["security-reviewer", "staff-reviewer", "intent-reviewer"]}' > "$HOME/.claude/review-gate-policy.json"
 expect "a code round over 50 lines needs every reviewer" "security,staff,intent" "$(roles)"
 rec security-reviewer; rec staff-reviewer
 expect "a big code round without the intent review still needs review" true \
@@ -649,6 +652,8 @@ rec security-reviewer & rec staff-reviewer & wait
 expect "two verdicts recorded at once both land" "pass,pass" \
   "$(jq -r '[.["security-reviewer"].verdict, .["staff-reviewer"].verdict] | join(",")' \
     "$(git -C "$TR" rev-parse --path-format=absolute --git-common-dir)/review-gate/$(git -C "$TR" rev-parse HEAD).json")"
+
+rm -f "$HOME/.claude/review-gate-policy.json"
 
 # Same tree: a reviewed stack re-split into different commits, then the branch
 # above it rebased onto the new split. The new split needs review; the branch
@@ -756,7 +761,7 @@ HOME="$T/home" check deny  "git push origin staff-only"
 pol "{\"repos\": {\"$TOP\": {\"skip\": [\"security-reviewer\"]}}}"
 HOME="$T/home" check allow "git push origin staff-only"
 HOME="$T/home" check deny  "git push origin sec-only"
-pol "{\"repos\": {\"$TOP\": {\"skip\": [\"security-reviewer\", \"staff-reviewer\", \"intent-reviewer\"]}}}"
+pol "{\"repos\": {\"$TOP\": {\"skip\": [\"security-reviewer\", \"staff-reviewer\"]}}}"
 HOME="$T/home" check allow "git push origin unreviewed"
 pol "{\"reviewers\": [\"security-reviewer\"]}"
 HOME="$T/home" check allow "git push origin sec-only"
@@ -778,7 +783,7 @@ for bad in '{"repos": ' '[]' '{"reviewers": "security-reviewer"}' '{"reviewers":
            "{\"repos\": {\"$TOP\": {\"skip\": [\"staff-reviewer\"], \"add\": [1]}}}"; do
   pol "$bad"
   got="$(HOME="$T/home" "$G" status "$W" | jq -c .required)"
-  if [ "$got" = '["security-reviewer","staff-reviewer","intent-reviewer"]' ]; then echo "ok    malformed policy uses the default: $bad"
+  if [ "$got" = '["security-reviewer","staff-reviewer"]' ]; then echo "ok    malformed policy uses the default: $bad"
   else echo "FAIL  malformed policy $bad gave $got"; fails=$((fails+1)); fi
 done
 
@@ -791,7 +796,7 @@ for url in ssh://git@github.com/o/r git@github.com:o/r.git https://github.com/o/
   q "$W" remote set-url origin "$url"
   pol '{"repos": {"github.com/o/r": {"skip": ["staff-reviewer"]}}}'
   got="$(HOME="$T/home" "$G" status "$W" | jq -c .required)"
-  if [ "$got" = '["security-reviewer","intent-reviewer"]' ]; then echo "ok    policy key matches $url"; else echo "FAIL  policy key for $url gave $got"; fails=$((fails+1)); fi
+  if [ "$got" = '["security-reviewer"]' ]; then echo "ok    policy key matches $url"; else echo "FAIL  policy key for $url gave $got"; fails=$((fails+1)); fi
 done
 q "$W" remote set-url origin "$T/origin"
 
@@ -824,7 +829,7 @@ SHIPPED="$(dirname "$0")/../../../review-gate-policy.json"
 if [ -f "$SHIPPED" ]; then
   cp "$SHIPPED" "$P"; q "$W" remote set-url origin https://github.com/bamsammich/dotfiles.git
   got="$(HOME="$T/home" "$G" status "$W" | jq -c .required)"
-  if [ "$got" = '["security-reviewer","intent-reviewer"]' ]; then echo "ok    shipped policy skips staff for dotfiles"; else echo "FAIL  shipped policy gave $got"; fails=$((fails+1)); fi
+  if [ "$got" = '["security-reviewer"]' ]; then echo "ok    shipped policy skips staff for dotfiles"; else echo "FAIL  shipped policy gave $got"; fails=$((fails+1)); fi
   q "$W" remote set-url origin "$T/origin"
 fi
 

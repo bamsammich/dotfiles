@@ -25,7 +25,7 @@ start of its sequence through the fix (held_by_findings). A branch longer than M
 type, and the agent's report must open with the REPO, REVIEWED and VERDICT
 lines:
 
-  {"reviewers": ["security-reviewer", "staff-reviewer", "intent-reviewer"],
+  {"reviewers": ["security-reviewer", "staff-reviewer"],
    "repos": {"github.com/owner/name": {"add": ["perf-reviewer"],
                                        "skip": ["staff-reviewer"]}}}
 
@@ -38,14 +38,17 @@ staff-reviewer and intent-reviewer. A key is the repository's origin URL
 without scheme, user or `.git` (the host lowercase, owner and name in the
 URL's case), or its absolute top-level path as `git rev-parse --show-toplevel`
 prints it, which covers that one checkout and not its worktrees. With no
-policy file, or one that does not parse, the default is BUILTIN. A repository
-entry that does not parse falls back to the default list.
+policy file, or one that does not parse, the default is DEFAULT_REVIEWERS,
+security-reviewer and staff-reviewer. A repository entry that does not parse
+falls back to the default list.
 
+intent-reviewer is optional: no round asks for it unless the policy names it.
 A round of review needs every reviewer the repository requires when it is
 large. A round of at most SMALL_LINES changed lines drops intent-reviewer, and
-one of tests or docs alone keeps staff-reviewer only of the built-in three.
-A reviewer the policy adds runs in every round. A round left with none of the
-built-in three, because the policy skips them, takes the next larger round's.
+one of tests or docs alone keeps staff-reviewer only of the built-in three
+(BUILTIN). A reviewer the policy adds runs in every round. A round left with
+none of the built-in three, because the policy skips them, takes the next
+larger round's.
 
 The gate keeps an agent from pushing code that skipped review by accident or
 under pressure. It is not a security boundary against an agent working to
@@ -66,7 +69,10 @@ from functools import lru_cache
 from pathlib import Path
 
 SECURITY, STAFF, INTENT = "security-reviewer", "staff-reviewer", "intent-reviewer"
+# The reviewers the size tiers choose among. intent-reviewer runs only when
+# the policy names it.
 BUILTIN = (SECURITY, STAFF, INTENT)
+DEFAULT_REVIEWERS = (SECURITY, STAFF)
 # The built-in reviewers each round size needs, before the policy applies.
 TIERS = {"full": BUILTIN, "small": (SECURITY, STAFF), "tests": (STAFF,)}
 LEGACY = {"security": SECURITY, "staff": STAFF, "intent": INTENT}
@@ -165,19 +171,19 @@ def policy():
     try:
         p = json.loads(POLICY_FILE.read_text())
     except (OSError, ValueError):
-        return BUILTIN, {}
+        return DEFAULT_REVIEWERS, {}
     if not isinstance(p, dict):
-        return BUILTIN, {}
+        return DEFAULT_REVIEWERS, {}
     default = names(p.get("reviewers"))
     repos = p.get("repos")
-    return (tuple(default) if default else BUILTIN,
+    return (tuple(default) if default else DEFAULT_REVIEWERS,
             repos if isinstance(repos, dict) else {})
 
 
 def known_reviewers():
     """Every agent type whose report review-gate records."""
     default, repos = policy()
-    known = set(BUILTIN) | set(default)
+    known = set(DEFAULT_REVIEWERS) | set(default)
     for entry in repos.values():
         if isinstance(entry, dict):
             known |= set(names(entry.get("add")) or [])
