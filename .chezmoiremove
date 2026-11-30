@@ -11,3 +11,12 @@
 .config/herdr-app/layouts/.state/crew.json
 .config/herdr-app/mods/crew-board
 .config/herdr-app/mods/claude-chat
+
+# The reviewd gate left this repo in August without a removal entry, so a
+# machine that applied the old source still holds these files.
+.agents/skills/reviewd
+.claude/hooks/reviewd-gate.sh
+.claude/hooks/reviewd-gate.test.sh
+
+# The ui-ux-pro-max skill was retired.
+.claude/skills/ui-ux-pro-max
