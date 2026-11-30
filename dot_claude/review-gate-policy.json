@@ -1,0 +1,5 @@
+{
+  "repos": {
+    "github.com/bamsammich/dotfiles": {"skip": ["staff"]}
+  }
+}

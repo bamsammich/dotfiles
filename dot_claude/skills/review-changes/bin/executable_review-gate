@@ -2,16 +2,25 @@
 """review-gate: security and staff review markers for git commits.
 
   review-gate status [repo]   JSON: head, base, the range still to review, and
-                              whether head has passed both reviews.
+                              whether head has passed its required reviews.
   review-gate record          SubagentStop hook. Reads a security-reviewer or
                               staff-reviewer report and stores its verdict.
   review-gate gate            PreToolUse hook. Denies `git push`, `gh pr create`
                               and pull_request_create tools unless the pushed
-                              commit passed both reviews.
+                              commit passed its required reviews.
 
 Markers live in <git common dir>/review-gate/<sha>.json, shared by every
 worktree of a repository and never committed. `touch ~/.claude/.review-gate-off`
 turns the gate off.
+
+Both reviews are required unless ~/.claude/review-gate-policy.json says
+otherwise for a repository. The security review is always required; only the
+staff review can be skipped:
+
+  {"repos": {"github.com/owner/name": {"skip": ["staff"]}}}
+
+A key is the repository's origin URL without scheme, user or `.git`, or its
+absolute top-level path. A policy file that does not parse requires both.
 """
 import json
 import os
@@ -25,6 +34,8 @@ from pathlib import Path
 
 ROLES = {"security-reviewer": "security", "staff-reviewer": "staff"}
 OFF = Path.home() / ".claude" / ".review-gate-off"
+POLICY = Path.home() / ".claude" / "review-gate-policy.json"
+SKIPPABLE = {"staff"}
 SKILL = "review-changes"
 
 
@@ -50,9 +61,42 @@ def load(repo, sha):
         return {}
 
 
+def remote_key(url):
+    """github.com/owner/name from any of the URL shapes git accepts."""
+    u = url.strip()
+    scheme = re.match(r"^[a-z][a-z0-9+.-]*://", u)
+    if scheme:
+        u = u[scheme.end():]
+    u = re.sub(r"^[^@/]+@", "", u)
+    if not scheme:
+        u = u.replace(":", "/", 1)
+    u = re.sub(r"(\.git)?/*$", "", u)
+    host, _, path = u.partition("/")
+    return f"{host.lower()}/{path}" if path else host.lower()
+
+
+@lru_cache(maxsize=None)
+def required(repo):
+    """The review roles this repository must pass, from the policy file."""
+    roles = tuple(ROLES.values())
+    try:
+        repos = json.loads(POLICY.read_text()).get("repos") or {}
+    except (OSError, ValueError, AttributeError):
+        return roles
+    if not isinstance(repos, dict):
+        return roles
+    url = git(repo, "remote", "get-url", "origin")
+    keys = [str(repo)] + ([remote_key(url)] if url else [])
+    entry = next((repos[k] for k in keys if k in repos), None)
+    skip = entry.get("skip") if isinstance(entry, dict) else None
+    if not isinstance(skip, list):
+        return roles
+    return tuple(r for r in roles if not (r in SKIPPABLE and r in skip))
+
+
 def passed(repo, sha):
     m = load(repo, sha)
-    return all(m.get(r, {}).get("verdict") == "pass" for r in ROLES.values())
+    return all(m.get(r, {}).get("verdict") == "pass" for r in required(repo))
 
 
 def base_ref(repo):
@@ -74,7 +118,8 @@ def status(repo, head="HEAD"):
     head = git(repo, "rev-parse", "--verify", "-q", head + "^{commit}")
     if not head:
         return {"repo": repo, "head": None, "base_ref": None, "base": None, "last_passed": None,
-                "review_from": None, "passed": False, "needs_review": False}
+                "review_from": None, "passed": False, "needs_review": False,
+                "required": list(required(repo))}
     ref = base_ref(repo)
     base = git(repo, "merge-base", head, ref) if ref else None
     span = [f"{base}..{head}"] if base else [head, "--not", "--remotes"]
@@ -89,6 +134,7 @@ def status(repo, head="HEAD"):
         "review_from": last or base,
         "passed": head == last,
         "needs_review": bool(shas) and head != last,
+        "required": list(required(repo)),
     }
 
 
@@ -630,10 +676,10 @@ def gate(payload):
                        "Check the branch name and the directory."))
     if not blocked:
         return 0
-    return deny("Blocked by review-gate: these commits have not passed both the security and the staff review: "
+    return deny("Blocked by review-gate: these commits have not passed their required reviews: "
                 + "; ".join(blocked)
-                + f". Commit your work, then follow the {SKILL} skill, which runs security-reviewer and "
-                "staff-reviewer in parallel and records their verdicts. Do not write review-gate marker files "
+                + f". Commit your work, then follow the {SKILL} skill, which runs the reviewers listed under "
+                "`required` in `review-gate status` and records their verdicts. Do not write review-gate marker files "
                 "yourself. If a blocking finding looks wrong, ask the user.")
 
 
