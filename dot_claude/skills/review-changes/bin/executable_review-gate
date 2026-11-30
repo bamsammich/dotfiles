@@ -316,9 +316,10 @@ def answers_finding(seq, i, mine, ix, landed=frozenset(), same_base=lambda: Fals
     A fix on a sibling branch, or one folded into a lower commit this
     branch lacks, breaks both, and a branch that ends at the failed patch
     has nothing after it to show the fix. A dropped fix breaks both too,
-    except when it was the pass's top patch with another patch between it
-    and the failed one: the branch is then a valid prefix and passes,
-    which is part of the accepted gap."""
+    except when the replay dropped it with everything the pass reviewed
+    above it and kept at least one patch between it and the failed one:
+    the branch is then a valid prefix and passes, which is part of the
+    accepted gap."""
     before, after = seq[:i], seq[i + 1:]
     mine_before, mine_after = mine[:ix], mine[ix + 1:]
     in_place = all(q in mine_before or q in landed for q in before)
@@ -358,8 +359,9 @@ def held_by_findings(repo, span, shas, pids, covered, seqs, ref=None):
     at F asks for F again. The accepted gap is a fix missing from a branch
     that is the start of the pass's sequence through a patch after F. That
     covers a fix placed on a branch above F's own branch, and a replay that
-    dropped the fix when it was the pass's top patch with another patch
-    between it and F. A replay that dropped any other fix answers nothing.
+    dropped the fix with everything the pass reviewed above it while keeping
+    a patch between it and F. A replay that dropped any other fix answers
+    nothing.
     Ordinary coverage stays plain patch membership; only commits carrying a
     fix-required need this. A
     verdict with no readable time answers nothing, and a tie answers nothing.
