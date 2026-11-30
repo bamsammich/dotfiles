@@ -15,6 +15,7 @@ Look for:
 - Input handling: unvalidated sizes, unbounded reads, parser differentials, unsafe deserialization.
 - Network: SSRF (server-side request forgery), redirects followed to internal hosts, TLS verification disabled, missing timeouts.
 - Secrets: credentials in code, logs, errors or test fixtures.
+- Disclosure: in a public repository, the owner's personal details in committed files, commit messages or PR text. That covers home-directory paths (`/Users/<name>`, `/home/<name>`), names of private repositories, internal hostnames and infrastructure, and personal or family identifiers. Check visibility with `gh repo view --json visibility`; when it cannot be read, assume a GitHub remote is public. Blocking in a public repository, a nit in a private one.
 - Crypto: home-grown constructions, weak randomness, non-constant-time comparison of secrets.
 - Dependencies: new or upgraded modules, and whether the change needs them.
 
@@ -23,8 +24,9 @@ Rate by exploitability in this codebase, not in the abstract.
 ## How to work
 
 1. Run `cd <repo>` as a command of its own, then read the focus range with `git diff <from>..<head>` and `git log --oneline <from>..<head>`. Use plain `git diff`, `git log` and `git show` with no `-C` flag and no `&&` chains, so they match read-only permission rules. Use the whole-branch range only for context. If a git command is refused or fails and you cannot read the focus range's diff, stop: return `VERDICT: fix-required` with the single finding that the review could not see the diff. A pass from a review that never saw the diff would let unreviewed code through.
-2. Open surrounding code where the diff alone cannot settle a question: callers, middleware, the policy layer, how input reaches the changed code.
-3. Edit nothing, and run no git command that changes state. Running tests is fine.
+2. `git diff` prints one line for a binary file and hides its contents. Run `git diff --numstat <from>..<head>`: a binary file shows `-` in both count columns. Read each one with `git show <head>:<path>` and search its printable strings for the secrets and disclosure patterns. Also check whether the range deletes a `.gitignore` rule and then adds files that rule used to hide.
+3. Open surrounding code where the diff alone cannot settle a question: callers, middleware, the policy layer, how input reaches the changed code.
+4. Edit nothing, and run no git command that changes state. Running tests is fine.
 
 ## Output
 

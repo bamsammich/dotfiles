@@ -156,4 +156,32 @@ mcp deny  '{}'
 mcp allow '{"head":"reviewed"}'
 q "$W" checkout reviewed
 
+# Policy: ~/.claude/review-gate-policy.json may skip the staff review, never security.
+q "$W" checkout -b sec-only main; q "$W" commit --allow-empty -m s
+S="$(git -C "$W" rev-parse HEAD)"
+printf 'REPO: %s\nREVIEWED: %s\nVERDICT: pass\n' "$W" "$S" |
+  jq -Rs '{agent_type:"security-reviewer", last_assistant_message:.}' | "$G" record
+q "$W" checkout reviewed
+TOP="$(git -C "$W" rev-parse --show-toplevel)"
+mkdir -p "$T/home/.claude"; P="$T/home/.claude/review-gate-policy.json"
+check deny  "git push origin sec-only"
+printf '{"repos": {"%s": {"skip": ["staff"]}}}' "$TOP" > "$P"
+HOME="$T/home" check allow "git push origin sec-only"
+HOME="$T/home" check deny  "git push origin unreviewed"
+printf '{"repos": {"%s": {"skip": ["staff", "security"]}}}' "$TOP" > "$P"
+HOME="$T/home" check allow "git push origin sec-only"
+printf '{"repos": {"%s": {"skip": ["security"]}}}' "$TOP" > "$P"
+HOME="$T/home" check deny  "git push origin sec-only"
+printf '{"repos": ' > "$P"
+HOME="$T/home" check deny  "git push origin sec-only"
+printf '{"repos": {"%s": {"skip": ["staff"]}}}' "$TOP" > "$P"
+HOME="$T/home" check deny  "git push origin sec-only" "$T/w2"
+for url in ssh://git@github.com/o/r git@github.com:o/r.git https://github.com/o/r.git https://GitHub.com/o/r/; do
+  q "$W" remote set-url origin "$url"
+  printf '{"repos": {"github.com/o/r": {"skip": ["staff"]}}}' > "$P"
+  got="$(HOME="$T/home" "$G" status "$W" | jq -c .required)"
+  if [ "$got" = '["security"]' ]; then echo "ok    policy key matches $url"; else echo "FAIL  policy key for $url gave $got"; fails=$((fails+1)); fi
+done
+q "$W" remote set-url origin "$T/origin"
+
 echo; [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
