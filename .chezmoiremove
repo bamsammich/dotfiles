@@ -11,3 +11,6 @@
 .config/herdr-app/layouts/.state/crew.json
 .config/herdr-app/mods/crew-board
 .config/herdr-app/mods/claude-chat
+
+# The ui-ux-pro-max skill was retired.
+.claude/skills/ui-ux-pro-max
