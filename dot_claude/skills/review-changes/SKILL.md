@@ -40,16 +40,21 @@ The reviews exist so that nobody knowingly merges insecure, poor-quality or wron
 
 5. **Read the verdicts.** Run `review-gate status` again.
    - `passed: true` means every required reviewer passed and the hook recorded them. Push.
-   - A reviewer returned `fix-required`: fix every blocking finding, commit, and go back to step 2. Take the list from `status` again, never from memory. A failed round covers nothing, so after it `unreviewed` still holds the commits the failed review looked at, plus the fix. The round's reviewers run again on that whole list. Giving them only the fix commits would record a pass for code nobody reviewed.
+   - A reviewer returned `fix-required`: check every blocking finding as step 6 describes, fix the ones that hold, commit, and go back to step 2. Take the list from `status` again, never from memory. A failed round covers nothing, so after it `unreviewed` still holds the commits the failed review looked at, plus the fix. The round's reviewers run again on that whole list. Giving them only the fix commits would record a pass for code nobody reviewed.
    - A reviewer passed but `status` shows no marker for it: the hook could not read the report header. Run that reviewer again.
 
-6. **Handle the rest.** Fix a `should-fix` finding when the fix is small and plainly right. Otherwise list it under a "Review notes" heading in the pull request description. Drop nits unless the fix is trivial.
+6. **Check a blocking finding before fixing it.** Read its failure scenario against the code's own rules (its comments, docstrings and tests) and against the approved design or the intent sources: the user's messages, the issue, cited design sections and review comments.
+   - When the scenario holds, fix it.
+   - When its premise does not hold, because the code already rules the input out or the approved design asks for the behaviour the finding calls a defect, change no code. Contest the finding once with the reviewer that raised it: `SendMessage` to that reviewer's agent ID, quoting the rule or source that answers it, and ask for a final report that starts with the same REPO, REVIEWED and VERDICT lines so the hook records it. The reply is final; send no second contest. The gate keeps a security fix-required on the same commit whatever the reply, so when the security reviewer withdraws a finding, take both reports to the user.
+   - When the fix would change approved UI, copy or behaviour, ask the user before making it, with the finding and the approval it departs from.
+
+7. **Handle the rest.** Fix a `should-fix` finding when the fix is small and plainly right. Otherwise list it under a "Review notes" heading in the pull request description. Drop nits unless the fix is trivial.
 
 ## Limits
 
 - A patch match does not look at where the patch sits. Patch ids ignore hunk line numbers, so the same hunk added at another spot with identical context reads as the same patch, and a reviewed patch stays reviewed on top of code its reviewer never saw. That code gets its own review, and the reviewers read the whole branch for context.
 - After three rounds that still end in `fix-required`, stop and show the user the open findings.
-- When a blocking finding looks wrong, ask the user. Never argue around it, and never write files under `review-gate/` yourself.
+- When a blocking finding still stands after its one contest and still looks wrong, ask the user. Never argue around it, and never write files under `review-gate/` yourself.
 - Only the user turns the gate off, with `touch ~/.claude/.review-gate-off`. Never create that file.
 - Only the user changes `~/.claude/review-gate-policy.json`. Never edit it, or a repository's `origin` URL, to get a push through. When the user asks to add or skip a reviewer, change the file through the dotfiles repository, where it is reviewed like any other change.
 - A reviewer added to the policy needs an agent definition in `~/.claude/agents/` whose report opens with the `REPO`, `REVIEWED` and `VERDICT` lines, the way `security-reviewer.md` does. Without them the hook records nothing and the push stays blocked. Do not name a reviewer `security`, `staff` or `intent`, which are reserved for old markers.
