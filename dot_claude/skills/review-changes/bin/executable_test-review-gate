@@ -156,4 +156,80 @@ mcp deny  '{}'
 mcp allow '{"head":"reviewed"}'
 q "$W" checkout reviewed
 
+# Policy: ~/.claude/review-gate-policy.json names the default reviewers, and a
+# repository entry adds to or skips from them.
+rec() {  # reviewer sha
+  printf 'REPO: %s\nREVIEWED: %s\nVERDICT: pass\n' "$W" "$2" |
+    jq -Rs --arg t "$1" '{agent_type:$t, last_assistant_message:.}' | HOME="$T/home" "$G" record
+}
+branch() {  # name -> sha of a new empty commit on main
+  q "$W" checkout -b "$1" main; q "$W" commit --allow-empty -m "$1"; git -C "$W" rev-parse HEAD; q "$W" checkout reviewed
+}
+mkdir -p "$T/home/.claude"; P="$T/home/.claude/review-gate-policy.json"
+TOP="$(git -C "$W" rev-parse --show-toplevel)"
+pol() { printf '%s' "$1" > "$P"; }
+S="$(branch sec-only)"; rec security-reviewer "$S"
+F="$(branch staff-only)"; rec staff-reviewer "$F"
+
+check deny  "git push origin sec-only"
+pol "{\"repos\": {\"$TOP\": {\"skip\": [\"staff-reviewer\"]}}}"
+HOME="$T/home" check allow "git push origin sec-only"
+HOME="$T/home" check deny  "git push origin staff-only"
+pol "{\"repos\": {\"$TOP\": {\"skip\": [\"security-reviewer\"]}}}"
+HOME="$T/home" check allow "git push origin staff-only"
+HOME="$T/home" check deny  "git push origin sec-only"
+pol "{\"repos\": {\"$TOP\": {\"skip\": [\"security-reviewer\", \"staff-reviewer\"]}}}"
+HOME="$T/home" check allow "git push origin unreviewed"
+pol "{\"reviewers\": [\"security-reviewer\"]}"
+HOME="$T/home" check allow "git push origin sec-only"
+HOME="$T/home" check deny  "git push origin staff-only"
+
+# An added reviewer is required, and its report is recorded once the policy names it.
+pol "{\"repos\": {\"$TOP\": {\"add\": [\"perf-reviewer\"]}}}"
+HOME="$T/home" check deny  "git push -u origin reviewed"
+rec perf-reviewer "$R"
+HOME="$T/home" check allow "git push -u origin reviewed"
+P2="$(branch perf-unknown)"; rm -f "$P"; rec perf-reviewer "$P2"
+if jq -e 'has("perf-reviewer")' "$(git -C "$W" rev-parse --path-format=absolute --git-common-dir)/review-gate/$P2.json" >/dev/null 2>&1; then
+  echo "FAIL  a reviewer the policy does not name was recorded"; fails=$((fails+1))
+else echo "ok    a reviewer the policy does not name is not recorded"; fi
+
+# Anything malformed falls back to the default list.
+for bad in '{"repos": ' '[]' '{"reviewers": "security-reviewer"}' '{"reviewers": []}' \
+           "{\"repos\": {\"$TOP\": {\"skip\": \"staff-reviewer\"}}}" \
+           "{\"repos\": {\"$TOP\": {\"skip\": [\"staff-reviewer\"], \"add\": [1]}}}"; do
+  pol "$bad"
+  got="$(HOME="$T/home" "$G" status "$W" | jq -c .required)"
+  if [ "$got" = '["security-reviewer","staff-reviewer"]' ]; then echo "ok    malformed policy uses the default: $bad"
+  else echo "FAIL  malformed policy $bad gave $got"; fails=$((fails+1)); fi
+done
+
+# A path key covers one checkout; a URL key matches every shape git accepts.
+pol "{\"repos\": {\"$TOP\": {\"skip\": [\"staff-reviewer\"]}}}"
+git -C "$W" worktree add -q "$T/wt" sec-only 2>/dev/null || { echo "FAIL  could not create worktree"; fails=$((fails+1)); }
+HOME="$T/home" check allow "git push origin sec-only"
+HOME="$T/home" check deny  "git push origin sec-only" "$T/wt"
+for url in ssh://git@github.com/o/r git@github.com:o/r.git https://github.com/o/r.git https://GitHub.com/o/r/; do
+  q "$W" remote set-url origin "$url"
+  pol '{"repos": {"github.com/o/r": {"skip": ["staff-reviewer"]}}}'
+  got="$(HOME="$T/home" "$G" status "$W" | jq -c .required)"
+  if [ "$got" = '["security-reviewer"]' ]; then echo "ok    policy key matches $url"; else echo "FAIL  policy key for $url gave $got"; fails=$((fails+1)); fi
+done
+q "$W" remote set-url origin "$T/origin"
+
+# Markers written with the old short names still count.
+L="$(branch legacy)"; rm -f "$P"
+printf '{"security": {"verdict": "pass"}, "staff": {"verdict": "pass"}}' \
+  > "$(git -C "$W" rev-parse --path-format=absolute --git-common-dir)/review-gate/$L.json"
+HOME="$T/home" check allow "git push origin legacy"
+
+# The shipped policy parses and drops the staff review for this repository.
+SHIPPED="$(dirname "$0")/../../../review-gate-policy.json"
+if [ -f "$SHIPPED" ]; then
+  cp "$SHIPPED" "$P"; q "$W" remote set-url origin https://github.com/bamsammich/dotfiles.git
+  got="$(HOME="$T/home" "$G" status "$W" | jq -c .required)"
+  if [ "$got" = '["security-reviewer"]' ]; then echo "ok    shipped policy skips staff for dotfiles"; else echo "FAIL  shipped policy gave $got"; fails=$((fails+1)); fi
+  q "$W" remote set-url origin "$T/origin"
+fi
+
 echo; [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
