@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
+set -eu
 
 {{ if eq .chezmoi.os "darwin" -}}
 # .Brewfile hash: {{ includeTemplate "dot_Brewfile.tmpl" (dict "chezmoi" .chezmoi "global" .global "homebrew" .homebrew) | sha256sum }}
-brew bundle --global --cleanup
+brew bundle install --global --force-cleanup
 {{- else if and (eq .chezmoi.os "linux") (eq .chezmoi.osRelease.id "arch") -}}
 {{ $pacman := concat .global.pacman.packages .pacman.packages | uniq | sortAlpha -}}
 {{ $aur := concat .global.aur.packages .aur.packages | uniq | sortAlpha -}}
