@@ -1,2 +1,4 @@
 dot_cpctl-config.yaml.tmpl
 .worktrees/
+__pycache__/
+*.pyc
