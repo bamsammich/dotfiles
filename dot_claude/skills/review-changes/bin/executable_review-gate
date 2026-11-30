@@ -20,7 +20,8 @@ staff review can be skipped:
   {"repos": {"github.com/owner/name": {"skip": ["staff"]}}}
 
 A key is the repository's origin URL without scheme, user or `.git`, or its
-absolute top-level path. A path key covers that one checkout, not its
+absolute top-level path as `git rev-parse --show-toplevel` prints it. Only the
+host is case-insensitive; owner and name must match the URL's case. A path key covers that one checkout, not its
 worktrees, so prefer the URL key. A policy file that does not parse requires both.
 """
 import json
