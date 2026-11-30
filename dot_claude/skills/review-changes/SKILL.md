@@ -1,10 +1,10 @@
 ---
 name: review-changes
-description: Run the security and staff-engineer reviews on a branch's unreviewed commits, in parallel subagents, and fix what they find. Use before every `git push` or pull request, whenever review-gate blocks a push, and when the user asks for a security or staff review of their changes.
+description: Run the required reviews (security and staff-engineer by default) on a branch's unreviewed commits, in parallel subagents, and fix what they find. Use before every `git push` or pull request, whenever review-gate blocks a push, and when the user asks for a security or staff review of their changes.
 ---
 # review-changes
 
-Every commit that leaves this machine passes its required reviews first: `security-reviewer` and `staff-reviewer`, unless the repository's policy drops the staff review. Each runs as its own Opus subagent with no view of this conversation. A `SubagentStop` hook reads each reviewer's verdict and stores it as a marker for the reviewed commit. A `PreToolUse` hook blocks `git push`, `gh pr create` and pull-request tools until the commit being pushed has a pass from each required reviewer.
+Every commit that leaves this machine passes its required reviews first. `~/.claude/review-gate-policy.json` names them: a default list (`security-reviewer` and `staff-reviewer` when the file is missing), plus `add` and `skip` lists per repository. Each reviewer runs as its own subagent with no view of this conversation. A `SubagentStop` hook reads each reviewer's verdict and stores it as a marker for the reviewed commit. A `PreToolUse` hook blocks `git push`, `gh pr create` and pull-request tools until the commit being pushed has a pass from each required reviewer.
 
 The helper lives at `~/.claude/skills/review-changes/bin/review-gate`. After changing it, run `bin/test-review-gate`, a table of push commands and the decision each should get.
 
@@ -16,7 +16,7 @@ The helper lives at `~/.claude/skills/review-changes/bin/review-gate`. After cha
 
 3. **Write the purpose.** Two to four sentences on what the change is for and any constraint the user stated. Give the reviewers nothing else from this conversation, so their reads are not anchored on yours.
 
-4. **Launch the required reviewers in one message.** One `Agent` call per entry in `required`, all in the same response, `subagent_type` set to `security-reviewer` or `staff-reviewer`, `run_in_background: false`. Calls sent together run in parallel. Give each the same prompt:
+4. **Launch the required reviewers in one message.** One `Agent` call per entry in `required`, all in the same response, with `subagent_type` set to that entry and `run_in_background: false`. Calls sent together run in parallel. Give each the same prompt:
 
    ```
    Repository: <absolute path>
@@ -40,4 +40,5 @@ The helper lives at `~/.claude/skills/review-changes/bin/review-gate`. After cha
 - After three rounds that still end in `fix-required`, stop and show the user the open findings.
 - When a blocking finding looks wrong, ask the user. Never argue around it, and never write files under `review-gate/` yourself.
 - Only the user turns the gate off, with `touch ~/.claude/.review-gate-off`. Never create that file.
-- Only the user changes `~/.claude/review-gate-policy.json`, which can drop the staff review for a repository. The security review cannot be dropped. Never edit that file, or a repository's `origin` URL, to get a push through. When the user asks to skip the staff review for a repository, add the entry through the dotfiles repository, where it is reviewed like any other change.
+- Only the user changes `~/.claude/review-gate-policy.json`. Never edit it, or a repository's `origin` URL, to get a push through. When the user asks to add or skip a reviewer, change the file through the dotfiles repository, where it is reviewed like any other change.
+- A reviewer added to the policy needs an agent definition in `~/.claude/agents/` whose report opens with the `REPO`, `REVIEWED` and `VERDICT` lines, the way `security-reviewer.md` does. Without them the hook records nothing and the push stays blocked.

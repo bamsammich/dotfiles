@@ -1,28 +1,35 @@
 #!/usr/bin/env -S python3 -I
-"""review-gate: security and staff review markers for git commits.
+"""review-gate: review markers for git commits.
 
-  review-gate status [repo]   JSON: head, base, the range still to review, and
-                              whether head has passed its required reviews.
-  review-gate record          SubagentStop hook. Reads a security-reviewer or
-                              staff-reviewer report and stores its verdict.
+  review-gate status [repo]   JSON: head, base, the range still to review, the
+                              reviewers this repository requires, and whether
+                              head has passed them.
+  review-gate record          SubagentStop hook. Reads a reviewer's report and
+                              stores its verdict.
   review-gate gate            PreToolUse hook. Denies `git push`, `gh pr create`
                               and pull_request_create tools unless the pushed
-                              commit passed its required reviews.
+                              commit passed every required reviewer.
 
 Markers live in <git common dir>/review-gate/<sha>.json, shared by every
 worktree of a repository and never committed. `touch ~/.claude/.review-gate-off`
 turns the gate off.
 
-Both reviews are required unless ~/.claude/review-gate-policy.json says
-otherwise for a repository. The security review is always required; only the
-staff review can be skipped:
+~/.claude/review-gate-policy.json names the reviewers. A reviewer is an agent
+type, and the agent's report must open with the REPO, REVIEWED and VERDICT
+lines:
 
-  {"repos": {"github.com/owner/name": {"skip": ["staff"]}}}
+  {"reviewers": ["security-reviewer", "staff-reviewer"],
+   "repos": {"github.com/owner/name": {"add": ["perf-reviewer"],
+                                       "skip": ["staff-reviewer"]}}}
 
-A key is the repository's origin URL without scheme, user or `.git`, or its
-absolute top-level path as `git rev-parse --show-toplevel` prints it. Only the
-host is case-insensitive; owner and name must match the URL's case. A path key covers that one checkout, not its
-worktrees, so prefer the URL key. A policy file that does not parse requires both.
+`reviewers` is the default list. A repository entry adds to it and skips from
+it; skipping every reviewer turns the gate off for that repository. A key is
+the repository's origin URL without scheme, user or `.git` (the host lowercase,
+owner and name in the URL's case), or its absolute top-level path as
+`git rev-parse --show-toplevel` prints it, which covers that one checkout and
+not its worktrees. With no policy file, or one that does not parse, the
+default is security-reviewer and staff-reviewer. A repository entry that does
+not parse falls back to the default list.
 """
 import json
 import os
@@ -34,10 +41,10 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
-ROLES = {"security-reviewer": "security", "staff-reviewer": "staff"}
+DEFAULT_REVIEWERS = ("security-reviewer", "staff-reviewer")
+LEGACY = {"security": "security-reviewer", "staff": "staff-reviewer"}
 OFF = Path.home() / ".claude" / ".review-gate-off"
 POLICY = Path.home() / ".claude" / "review-gate-policy.json"
-SKIPPABLE = {"staff"}
 SKILL = "review-changes"
 
 
@@ -57,10 +64,15 @@ def marker_dir(repo):
 
 
 def load(repo, sha):
+    """The marker for one commit, keyed by reviewer. Markers written before
+    reviewers were configurable used the short names in LEGACY."""
     try:
-        return json.loads((marker_dir(repo) / f"{sha}.json").read_text())
+        m = json.loads((marker_dir(repo) / f"{sha}.json").read_text())
     except (OSError, ValueError):
         return {}
+    if not isinstance(m, dict):
+        return {}
+    return {LEGACY.get(k, k): v for k, v in m.items()}
 
 
 def remote_key(url):
@@ -77,23 +89,55 @@ def remote_key(url):
     return f"{host.lower()}/{path}" if path else host.lower()
 
 
+def names(value):
+    """A list of reviewer names, or None when the value is not one."""
+    if isinstance(value, list) and all(isinstance(v, str) and v for v in value):
+        return value
+    return None
+
+
+@lru_cache(maxsize=None)
+def policy():
+    """(default reviewers, repository entries) from the policy file."""
+    try:
+        p = json.loads(POLICY.read_text())
+    except (OSError, ValueError):
+        return DEFAULT_REVIEWERS, {}
+    if not isinstance(p, dict):
+        return DEFAULT_REVIEWERS, {}
+    default = names(p.get("reviewers"))
+    repos = p.get("repos")
+    return (tuple(default) if default is not None else DEFAULT_REVIEWERS,
+            repos if isinstance(repos, dict) else {})
+
+
+def known_reviewers():
+    """Every agent type whose report review-gate records."""
+    default, repos = policy()
+    known = set(DEFAULT_REVIEWERS) | set(default)
+    for entry in repos.values():
+        if isinstance(entry, dict):
+            known |= set(names(entry.get("add")) or [])
+    return known
+
+
 @lru_cache(maxsize=None)
 def required(repo):
-    """The review roles this repository must pass, from the policy file."""
-    roles = tuple(ROLES.values())
-    try:
-        repos = json.loads(POLICY.read_text()).get("repos") or {}
-    except (OSError, ValueError, AttributeError):
-        return roles
-    if not isinstance(repos, dict):
-        return roles
+    """The reviewers this repository must pass, in policy order."""
+    default, repos = policy()
     url = git(repo, "remote", "get-url", "origin")
     keys = [str(repo)] + ([remote_key(url)] if url else [])
     entry = next((repos[k] for k in keys if k in repos), None)
-    skip = entry.get("skip") if isinstance(entry, dict) else None
-    if not isinstance(skip, list):
-        return roles
-    return tuple(r for r in roles if not (r in SKIPPABLE and r in skip))
+    if not isinstance(entry, dict):
+        return default
+    add, skip = names(entry.get("add", [])), names(entry.get("skip", []))
+    if add is None or skip is None:
+        return default
+    out = []
+    for r in (*default, *add):
+        if r not in skip and r not in out:
+            out.append(r)
+    return tuple(out)
 
 
 def passed(repo, sha):
@@ -179,8 +223,8 @@ def parse(text):
 
 
 def record(payload):
-    role = ROLES.get(payload.get("agent_type") or "")
-    if not role:
+    role = payload.get("agent_type") or ""
+    if role not in known_reviewers():
         return 0
     found = parse(final_report(payload))
     problem = None
@@ -626,7 +670,7 @@ def check(targets):
             st = status(repo, sha)
             if st["needs_review"]:
                 m = load(repo, sha)
-                got = ", ".join(f"{r}: {m[r]['verdict']}" for r in ROLES.values() if r in m) or "no reviews yet"
+                got = ", ".join(f"{r}: {m[r].get('verdict')}" for r in required(repo) if isinstance(m.get(r), dict)) or "no reviews yet"
                 blocked.append(f"{repo} at {sha[:12]} ({got}; review range "
                                f"{(st['review_from'] or '')[:12] or 'root'}..{sha[:12]})")
     return blocked, unchecked
