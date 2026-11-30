@@ -318,6 +318,52 @@ q "$SS" rebase -q --onto k2 "$OLDK2" k3
 expect "a stack rebased onto a fix a lower pass reviewed needs no review at the top" 0 "$(sunrev k3)"
 expect "the middle of that stack needs no review" 0 "$(sunrev k2)"
 
+# A pass at the top of a stack, then a failed round on the lower branch. The
+# top pass predates the finding, so it no longer covers the failed commit, and
+# the reviewer who failed it is required again.
+LT="$T/late-finding"; git clone -q "$T/origin" "$LT" 2>/dev/null
+verdicts() {  # sha verdict roles...
+  local sha="$1" v="$2"; shift 2
+  for role in "$@"; do
+    printf 'REPO: %s\nREVIEWED: %s\nVERDICT: %s\n' "$LT" "$sha" "$v" |
+      jq -Rs --arg t "$role" '{agent_type:$t, last_assistant_message:.}' | "$G" record 2>/dev/null; done; }
+lst() { git -C "$LT" checkout -q "$1"; "$G" status "$LT"; }
+q "$LT" checkout -b n1; echo low > "$LT/low"; q "$LT" add low; q "$LT" commit -m low
+q "$LT" checkout -b n2; echo high > "$LT/high"; q "$LT" add high; q "$LT" commit -m high
+verdicts "$(git -C "$LT" rev-parse n2)" pass security-reviewer staff-reviewer intent-reviewer
+expect "a top pass covers the stack before any finding" true "$(lst n2 | jq -r .passed)"
+verdicts "$(git -C "$LT" rev-parse n1)" fix-required security-reviewer
+expect "a top pass recorded before a lower fix-required no longer passes the stack" false \
+  "$(lst n2 | jq -r .passed)"
+expect "the failed lower commit is the one asking for review" "$(git -C "$LT" rev-parse n1)" \
+  "$(lst n2 | jq -r '.unreviewed | join(",")')"
+expect "the reviewer who failed it is required" true \
+  "$(lst n2 | jq -r '.required_roles | index("security-reviewer") != null')"
+# The lower branch fixes it and passes, and the top is rebased unchanged onto
+# the fix: the stack passes without another round at the top.
+OLDN1="$(git -C "$LT" rev-parse n1)"
+q "$LT" checkout -q n1; echo fixed >> "$LT/low"; q "$LT" commit -qam fix
+verdicts "$(git -C "$LT" rev-parse n1)" pass security-reviewer staff-reviewer intent-reviewer
+q "$LT" rebase -q --onto n1 "$OLDN1" n2
+expect "a top rebased onto a lower fix that passed needs no review" true "$(lst n2 | jq -r .passed)"
+# The same stack, failed low first and passed at the top after.
+q "$LT" checkout -b p1 main; echo low2 > "$LT/low2"; q "$LT" add low2; q "$LT" commit -m low2
+q "$LT" checkout -b p2; echo high2 > "$LT/high2"; q "$LT" add high2; q "$LT" commit -m high2
+verdicts "$(git -C "$LT" rev-parse p1)" fix-required security-reviewer
+verdicts "$(git -C "$LT" rev-parse p2)" pass security-reviewer staff-reviewer intent-reviewer
+expect "a top pass recorded after a lower fix-required passes the stack" true "$(lst p2 | jq -r .passed)"
+# A later pass that leaves out the failing reviewer does not answer it.
+q "$LT" checkout -b r1 main; echo low3 > "$LT/low3"; q "$LT" add low3; q "$LT" commit -m low3
+q "$LT" checkout -b r2; echo high3 > "$LT/high3"; q "$LT" add high3; q "$LT" commit -m high3
+verdicts "$(git -C "$LT" rev-parse r2)" pass security-reviewer staff-reviewer intent-reviewer
+verdicts "$(git -C "$LT" rev-parse r1)" fix-required staff-reviewer
+q "$LT" checkout -q r2; echo more > "$LT/high3b"; q "$LT" add high3b; q "$LT" commit -m high3b
+M="$(git -C "$LT" rev-parse HEAD)"
+printf '{"required": ["security-reviewer"], "security-reviewer": {"verdict": "pass", "at": "2999-01-01T00:00:00Z"}}' \
+  > "$(git -C "$LT" rev-parse --path-format=absolute --git-common-dir)/review-gate/$M.json"
+expect "a later pass without the failing reviewer leaves the commit unreviewed" "$(git -C "$LT" rev-parse r1)" \
+  "$("$G" status "$LT" | jq -r '.unreviewed | join(",")')"
+
 # A conflict resolved by hand in the middle of a reviewed branch: only the
 # commit whose patch changed asks for review.
 R="$T/conflict"

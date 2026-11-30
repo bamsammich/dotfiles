@@ -16,7 +16,9 @@ it is an ancestor of a passed commit, when any pass covered its exact patch
 (`git patch-id --verbatim`), in any order and at any position, or when a pass
 reviewed its patch on the same tree. A rebase, a cascade up a stack, a
 re-split, a reorder or a merged bottom branch then asks for review of new or
-changed patches only. A branch longer than MAX_COMMITS fails closed.
+changed patches only. A fix-required takes the failed commit back out of the
+cover of every pass recorded before it, until that reviewer passes again at
+or above the commit. A branch longer than MAX_COMMITS fails closed.
 
 ~/.claude/review-gate-policy.json names the reviewers. A reviewer is an agent
 type, and the agent's report must open with the REPO, REVIEWED and VERDICT
@@ -58,6 +60,7 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -270,6 +273,64 @@ def standing_findings(repo, unreviewed, pids=None):
         if sha in unreviewed or own_patch_id(repo, sha) in branch_pids:
             for r in failed:
                 out.setdefault(r, []).append(sha)
+    return out
+
+
+def recorded_at(m, role):
+    """When a marker's verdict from role was recorded, or None. Verdicts carry
+    microseconds; older ones carry whole seconds."""
+    v = m.get(role)
+    for fmt in ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            return datetime.strptime(v.get("at"), fmt)
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return None
+
+
+def held_by_findings(repo, span, shas, pids, covered, seqs):
+    """Covered commits that a fix-required still holds unreviewed.
+
+    A fix-required from reviewer r, recorded at time t on commit F, holds F,
+    and any commit on the branch that carries F's patch, until a pass that
+    covers that commit holds a verdict from r recorded after t. A pass covers a
+    commit when the commit is the passed commit or one of its ancestors, or
+    when the pass's sequence holds the commit's patch. A pass recorded before
+    the finding does not answer it: a pass at the top of a stack stops covering
+    a lower commit whose round failed afterwards, and r must pass again at or
+    above it. A verdict with no readable time answers nothing, and a tie
+    answers nothing. Only reviewers the repository requires count. shas is
+    the branch's commits."""
+    branch = set(shas)
+    found, passes = [], []
+    for sha, m in markers(repo):
+        for r in required(repo):
+            if verdict(m, r) == "fix-required":
+                found.append((sha, r, recorded_at(m, r)))
+        if is_passed(repo, m):
+            passes.append((sha, m))
+    if not found or not covered:
+        return set()
+    check_deadline()
+    if pids is None:
+        pids = patch_ids(repo, span)
+    if seqs is None:
+        seqs = reviewed_sequences(repo)
+    seq_pids = {sha: {pid for _, pid in commits} for sha, commits in seqs}
+    out = set()
+    for f, role, t in found:
+        fpid = own_patch_id(repo, f)
+        targets = {x for x in covered if x == f or (fpid and pids.get(x) == fpid)} - out
+        if not targets:
+            continue
+        later = [] if t is None else \
+            [p for p, m in passes if verdict(m, role) == "pass" and (recorded_at(m, role) or t) > t]
+        for x in targets:
+            check_deadline()
+            if not any(pids.get(x) in seq_pids.get(p, ()) or p == x or
+                       (p in branch and git(repo, "merge-base", "--is-ancestor", x, p) is not None)
+                       for p in later):
+                out.add(x)
     return out
 
 
@@ -539,6 +600,7 @@ def status(repo, head="HEAD"):
     last = next((s for s in shas if passed(repo, s)), None)
     below = set((git(repo, "rev-list", f"{base}..{last}" if base else last) or "").split()) if last else set()
     # Ancestry of a passed commit covering everything leaves nothing to match.
+    pids = seqs = None
     if all(s in below for s in shas):
         matched = set()
     else:
@@ -548,11 +610,20 @@ def status(repo, head="HEAD"):
             covered_by_tree(repo, {s: p for s, p in pids.items() if s not in matched}, seqs, matched)
         except OutOfTime:
             timed_out.append("tree")
+    try:
+        held = held_by_findings(repo, span, shas, pids, (below | matched) & set(shas), seqs)
+    except OutOfTime:
+        # Unchecked, every covered commit that carries a fix-required of its
+        # own stays unreviewed.
+        held = {s for s, _ in failed_markers(repo)}
+        timed_out.append("held")
+    below -= held
+    matched -= held
     if matched:
         matched -= excuse_findings(repo, shas, pids, matched, below, seqs)
     unreviewed = [s for s in shas if s not in below and s not in matched]
     try:
-        findings = standing_findings(repo, unreviewed, pids if not all(s in below for s in shas) else None)
+        findings = standing_findings(repo, unreviewed, pids)
     except OutOfTime:
         # Unchecked findings fail closed: every reviewer is asked.
         findings = {r: [] for r in required(repo)}
@@ -572,7 +643,8 @@ def status(repo, head="HEAD"):
         "last_passed": last,
         # The commits no pass covers, newest first. A rebase keeps a commit's
         # patch, and any pass's patch counts wherever it sits, so only new or
-        # changed patches land here.
+        # changed patches land here, along with any commit whose fix-required
+        # came after every pass that covers it.
         "unreviewed": unreviewed,
         # Who must review the unreviewed commits.
         "required_roles": round_roles(repo, unreviewed, findings),
@@ -741,7 +813,7 @@ def record(payload):
                   "new commit, or ask the user.", file=sys.stderr)
             return 0
         m[role] = {"verdict": found["verdict"], "agent_id": payload.get("agent_id"),
-                   "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+                   "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")}
         for k in ("covers", "sequence", "commits"):
             m.pop(k, None)
         save(repo, sha, m)
