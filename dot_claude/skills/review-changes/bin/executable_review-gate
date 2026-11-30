@@ -1,18 +1,25 @@
 #!/usr/bin/env -S python3 -I
 """review-gate: review markers for git commits.
 
-  review-gate status [repo]   JSON: head, base, the range still to review, the
-                              reviewers this repository requires, and whether
-                              head has passed them.
+  review-gate status [repo]   JSON: head, base, the commits still to review,
+                              who must review them, the reviewers this
+                              repository requires, and whether head passed.
   review-gate record          SubagentStop hook. Reads a reviewer's report and
                               stores its verdict.
   review-gate gate            PreToolUse hook. Denies `git push`, `gh pr create`
                               and pull_request_create tools unless the pushed
-                              commit passed every required reviewer.
+                              commits passed the reviews their round needs.
 
 Markers live in <git common dir>/review-gate/<sha>.json, shared by every
-worktree of a repository and never committed. `touch ~/.claude/.review-gate-off`
-turns the gate off.
+worktree of a repository and never committed. A commit counts as reviewed when
+it is an ancestor of a passed commit, when any pass covered its exact patch
+(`git patch-id --verbatim`), in any order and at any position, or when a pass
+reviewed its patch on the same tree. A rebase, a cascade up a stack, a
+re-split, a reorder or a merged bottom branch then asks for review of new or
+changed patches only. A fix-required holds the failed commit, and any patch
+copy of it, unreviewed until a later pass from that reviewer answers it with
+its reviewed patches in place on the same branch, or with the branch as the
+start of its sequence through the fix (held_by_findings). A branch longer than MAX_COMMITS fails closed.
 
 ~/.claude/review-gate-policy.json names the reviewers. A reviewer is an agent
 type, and the agent's report must open with the REPO, REVIEWED and VERDICT
@@ -25,30 +32,60 @@ lines:
 `reviewers` is the default list; an empty one counts as malformed, since
 .review-gate-off is the switch for turning the gate off everywhere. A
 repository entry adds to it and skips from it, and skipping every reviewer
-turns the gate off for that repository. `security` and `staff` are reserved:
-markers written under those old names count for security-reviewer and
-staff-reviewer. A key is
-the repository's origin URL without scheme, user or `.git` (the host lowercase,
-owner and name in the URL's case), or its absolute top-level path as
-`git rev-parse --show-toplevel` prints it, which covers that one checkout and
-not its worktrees. With no policy file, or one that does not parse, the
-default is security-reviewer and staff-reviewer. A repository entry that does
-not parse falls back to the default list.
+turns the gate off for that repository. `security`, `staff` and `intent` are
+reserved: markers written under those old names count for security-reviewer,
+staff-reviewer and intent-reviewer. A key is the repository's origin URL
+without scheme, user or `.git` (the host lowercase, owner and name in the
+URL's case), or its absolute top-level path as `git rev-parse --show-toplevel`
+prints it, which covers that one checkout and not its worktrees. With no
+policy file, or one that does not parse, the default is DEFAULT_REVIEWERS,
+security-reviewer and staff-reviewer. A repository entry that does not parse
+falls back to the default list.
+
+intent-reviewer is optional: no round asks for it unless the policy names it.
+A round of review needs every reviewer the repository requires when it is
+large. A round of at most SMALL_LINES changed lines drops intent-reviewer, and
+one of tests or docs alone keeps staff-reviewer only of the built-in three
+(BUILTIN). A reviewer the policy adds runs in every round. A round left with
+none of the built-in three, because the policy skips them, takes the next
+larger round's.
+
+The gate keeps an agent from pushing code that skipped review by accident or
+under pressure. It is not a security boundary against an agent working to
+deceive the user, which could disable the hook in settings. `touch ~/.claude/.review-gate-off`
+turns the gate off.
 """
+import fcntl
 import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
-DEFAULT_REVIEWERS = ("security-reviewer", "staff-reviewer")
-LEGACY = {"security": "security-reviewer", "staff": "staff-reviewer"}
+SECURITY, STAFF, INTENT = "security-reviewer", "staff-reviewer", "intent-reviewer"
+# The reviewers the size tiers choose among. intent-reviewer runs only when
+# the policy names it.
+BUILTIN = (SECURITY, STAFF, INTENT)
+DEFAULT_REVIEWERS = (SECURITY, STAFF)
+# The built-in reviewers each round size needs, before the policy applies.
+TIERS = {"full": BUILTIN, "small": (SECURITY, STAFF), "tests": (STAFF,)}
+LEGACY = {"security": SECURITY, "staff": STAFF, "intent": INTENT}
+SMALL_LINES = 50
+TEST_OR_DOC = re.compile(r"(^|/)(tests?|testdata|__tests__)/|_test\.(go|py|ts|tsx|js)$|(^|/)test_[^/]*\.py$|"
+                         r"\.(test|spec)\.(ts|tsx|js)$|(^|/)docs/[^/]*\.md$|(^|/)README(\.(md|txt|rst))?$")
+# Files that steer agents or run on their own are never tests or docs, whatever
+# their name: agent and skill prompts, CLAUDE.md and AGENTS.md, chezmoi run
+# run and modify scripts and templates, CI workflows and git hooks.
+POLICY = re.compile(r"(^|/)(dot_claude|\.claude|agents|skills|\.github|\.githooks)/|(^|/)(CLAUDE|AGENTS)\.md$|"
+                    r"(^|/)(run|modify)_|conftest\.py$|\.tmpl$")
 OFF = Path.home() / ".claude" / ".review-gate-off"
-POLICY = Path.home() / ".claude" / "review-gate-policy.json"
+POLICY_FILE = Path.home() / ".claude" / "review-gate-policy.json"
 SKILL = "review-changes"
 
 
@@ -67,16 +104,44 @@ def marker_dir(repo):
     return Path(d) / "review-gate"
 
 
-def load(repo, sha):
-    """The marker for one commit, keyed by reviewer. Markers written before
-    reviewers were configurable used the short names in LEGACY."""
-    try:
-        m = json.loads((marker_dir(repo) / f"{sha}.json").read_text())
-    except (OSError, ValueError):
-        return {}
+def normalize(m):
+    """A marker keyed by reviewer. Markers written before reviewers were
+    configurable used the short names in LEGACY, in their keys and in their
+    required list."""
     if not isinstance(m, dict):
         return {}
-    return {LEGACY.get(k, k): v for k, v in m.items()}
+    m = {LEGACY.get(k, k): v for k, v in m.items()}
+    if isinstance(m.get("required"), list):
+        m["required"] = [LEGACY.get(r, r) for r in m["required"] if isinstance(r, str)]
+    return m
+
+
+def load(repo, sha):
+    """The marker for one commit."""
+    try:
+        return normalize(json.loads((marker_dir(repo) / f"{sha}.json").read_text()))
+    except (OSError, ValueError):
+        return {}
+
+
+def markers(repo):
+    """(sha, marker) for every marker in the repository."""
+    try:
+        files = list(marker_dir(repo).glob("*.json"))
+    except OSError:
+        return []
+    out = []
+    for f in files:
+        try:
+            out.append((f.stem, normalize(json.loads(f.read_text()))))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def verdict(m, role):
+    v = m.get(role)
+    return v.get("verdict") if isinstance(v, dict) else None
 
 
 def remote_key(url):
@@ -104,7 +169,7 @@ def names(value):
 def policy():
     """(default reviewers, repository entries) from the policy file."""
     try:
-        p = json.loads(POLICY.read_text())
+        p = json.loads(POLICY_FILE.read_text())
     except (OSError, ValueError):
         return DEFAULT_REVIEWERS, {}
     if not isinstance(p, dict):
@@ -127,7 +192,8 @@ def known_reviewers():
 
 @lru_cache(maxsize=None)
 def required(repo):
-    """The reviewers this repository must pass, in policy order."""
+    """The reviewers this repository must pass, in policy order. A full round
+    needs all of them."""
     default, repos = policy()
     url = git(repo, "remote", "get-url", "origin")
     keys = [str(repo)] + ([remote_key(url)] if url else [])
@@ -144,9 +210,428 @@ def required(repo):
     return tuple(out)
 
 
+def tier(repo, size):
+    """The reviewers a round of this size needs in this repository: the
+    built-in reviewers the size names, and every reviewer the policy adds. A
+    round left without a built-in reviewer, because the policy skips them,
+    takes the next larger size's."""
+    pol = required(repo)
+    sizes = ["tests", "small", "full"]
+    for s in sizes[sizes.index(size):]:
+        out = [r for r in pol if r in TIERS[s] or r not in BUILTIN]
+        if any(r in BUILTIN for r in out):
+            return out
+    return list(pol)
+
+
+def is_passed(repo, m):
+    """Whether a marker holds a pass from every reviewer its round required
+    that the repository still requires, plus any reviewer the policy has added,
+    and no fix-required from any reviewer the repository requires. A marker
+    with no required list predates the size tiers and counts as a small
+    round."""
+    pol = required(repo)
+    if any(verdict(m, r) == "fix-required" for r in pol):
+        return False
+    req = m.get("required")
+    if isinstance(req, list):
+        # The round's own list decides among the built-in reviewers.
+        need = [r for r in pol if r in req or r not in BUILTIN]
+        if not any(r in BUILTIN for r in need):
+            need = tier(repo, "small")
+    else:
+        need = tier(repo, "small")
+    return all(verdict(m, r) == "pass" for r in need)
+
+
 def passed(repo, sha):
-    m = load(repo, sha)
-    return all(m.get(r, {}).get("verdict") == "pass" for r in required(repo))
+    return is_passed(repo, load(repo, sha))
+
+
+@lru_cache(maxsize=None)
+def own_patch_id(repo, sha):
+    """The patch id of one commit, which never changes."""
+    return next(iter(patch_ids(repo, [f"{sha}^!"]).values()), None)
+
+
+def failed_markers(repo):
+    """(sha, [reviewers that returned fix-required]) for every marker with
+    one, counting only reviewers the repository requires."""
+    out = []
+    for sha, m in markers(repo):
+        failed = [r for r in required(repo) if verdict(m, r) == "fix-required"]
+        if failed:
+            out.append((sha, failed))
+    return out
+
+
+def standing_findings(repo, unreviewed, pids=None):
+    """{role: [failed commit]} for every fix-required that bears on the
+    unreviewed commits: one recorded on an unreviewed commit, or on any commit
+    whose patch matches one of them, so a rebase or an amend that keeps the
+    patch keeps the finding too."""
+    out = {}
+    if not unreviewed:
+        return out
+    pids = pids or {}
+    branch_pids = {pids.get(s) or own_patch_id(repo, s) for s in unreviewed} - {None}
+    for sha, failed in failed_markers(repo):
+        check_deadline()
+        if sha in unreviewed or own_patch_id(repo, sha) in branch_pids:
+            for r in failed:
+                out.setdefault(r, []).append(sha)
+    return out
+
+
+def recorded_at(m, role):
+    """When a marker's verdict from role was recorded, or None. Verdicts carry
+    microseconds; older ones carry whole seconds."""
+    v = m.get(role)
+    for fmt in ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            return datetime.strptime(v.get("at"), fmt)
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return None
+
+
+def answers_finding(seq, i, mine, ix, landed=frozenset(), same_base=lambda: False):
+    """Whether a pass vouches for the failed patch at seq[i], whose copy on
+    this branch is mine[ix]. seq is the pass's patch ids and mine this
+    branch's, both oldest first. A patch in landed reached the default branch
+    since the pass and counts as present wherever it sat.
+
+    The patches the pass reviewed before the failed one must be on this
+    branch below the copy, or the copy's parent must have the same tree as
+    the commit below the failed one in the pass (same_base), as after a
+    squash merge of the branch below. Then one of two holds:
+
+    - Full sequence: every patch the pass reviewed after the failed one is on
+      this branch above the copy.
+    - Prefix: this branch is the start of the pass's sequence, in order,
+      through at least one patch after the failed one, as for a lower branch
+      of a stack reviewed at its top. A fix placed above this branch's head
+      is then not required here.
+
+    A dropped fix, a fix on a sibling branch, or one folded into a lower
+    commit this branch lacks breaks both, and a branch that ends at the
+    failed patch has nothing after it to show the fix."""
+    before, after = seq[:i], seq[i + 1:]
+    mine_before, mine_after = mine[:ix], mine[ix + 1:]
+    in_place = all(q in mine_before or q in landed for q in before)
+    if not in_place and not same_base():
+        return False
+    if all(q in mine_after or q in landed for q in after):
+        return True
+    rest = [q for q in after if q not in landed]
+    if not mine_after or rest[:len(mine_after)] != mine_after:
+        return False
+    return [q for q in before if q not in landed] == mine_before or same_base()
+
+
+@lru_cache(maxsize=None)
+def landed_since(repo, sha, ref):
+    """Patch ids that reached the default branch since sha forked from it."""
+    fork = git(repo, "merge-base", sha, ref) if ref else None
+    return frozenset(patch_ids(repo, [f"{fork}..{ref}"], cap=False).values()) if fork else frozenset()
+
+
+def held_by_findings(repo, span, shas, pids, covered, seqs, ref=None):
+    """Covered commits that a fix-required still holds unreviewed.
+
+    A fix-required from reviewer r, recorded at time t on commit F, holds F,
+    and any commit on this branch that carries F's patch, until some pass with
+    a pass from r recorded after t answers it. A pass answers it when it is a
+    commit on this branch at or above the held copy, or when its sequence
+    matches this branch around F's patch as answers_finding describes: the
+    whole sequence in place, or this branch as the start of the sequence
+    through at least one patch after F's. Patches that have since landed on
+    the default branch ref count as present, and a squash-merged bottom counts
+    by tree. So a pass recorded before the finding answers nothing, a pass at
+    the top of a stack stops covering a lower commit whose round failed
+    afterwards, and a fix that a replay dropped, that was folded into a lower
+    commit this branch lacks, or that sits on a sibling branch answers
+    nothing here. A lower branch of a stack passes on the top's later pass,
+    and a branch that ends at F asks for F again. The one gap accepted: a fix
+    placed on a branch above F's own branch is not required on F's branch.
+    Ordinary coverage stays plain patch membership; only commits carrying a
+    fix-required need this. A
+    verdict with no readable time answers nothing, and a tie answers nothing.
+    Only reviewers the repository requires count. shas is the branch's
+    commits, newest first."""
+    found, passes = [], []
+    for sha, m in markers(repo):
+        for r in required(repo):
+            if verdict(m, r) == "fix-required":
+                found.append((sha, r, recorded_at(m, r)))
+        if is_passed(repo, m):
+            passes.append((sha, m))
+    if not found or not covered:
+        return set()
+    check_deadline()
+    if pids is None:
+        pids = patch_ids(repo, span)
+    failed_pids = patch_ids(repo, ["--no-walk=unsorted", "--ignore-missing", *sorted({f for f, _, _ in found})],
+                            cap=False)
+    on_branch = set(pids.values())
+    found = [(f, r, t) for f, r, t in found if f in covered or failed_pids.get(f) in on_branch]
+    if not found:
+        return set()
+    if seqs is None:
+        seqs = reviewed_sequences(repo)
+    pairs_of = dict(seqs)
+    branch = set(shas)
+    oldest_first = [y for y in reversed(shas) if y in pids]
+    mine = [pids[y] for y in oldest_first]
+    mine_index = {y: k for k, y in enumerate(oldest_first)}
+    tree_of = {}
+    out = set()
+    for f, role, t in found:
+        fpid = failed_pids.get(f)
+        targets = {x for x in covered if x == f or (fpid and pids.get(x) == fpid)} - out
+        if not targets:
+            continue
+        later = [] if t is None else \
+            [p for p, m in passes if verdict(m, role) == "pass" and (recorded_at(m, role) or t) > t]
+        for x in targets:
+            check_deadline()
+            ix = mine_index.get(x)
+
+            def answered(p):
+                if p == x or (p in branch and git(repo, "merge-base", "--is-ancestor", x, p) is not None):
+                    return True
+                pairs = pairs_of.get(p, [])
+                seq = [pid for _, pid in pairs]
+                idxs = [i for i, q in enumerate(seq) if q == pids.get(x)]
+                if ix is None or not idxs:
+                    return False
+
+                def same_base(i):
+                    if i == 0:
+                        return False
+                    if x not in tree_of:
+                        tree_of.update(trees(repo, [x]))
+                    below = pairs[i - 1][0]
+                    if below not in tree_of:
+                        tree_of.update(trees(repo, [below]))
+                    mine_t, theirs = tree_of.get(x), tree_of.get(below)
+                    return bool(mine_t and theirs and mine_t[0] and mine_t[0] == theirs[1])
+
+                def any_i(landed):
+                    return any(answers_finding(seq, i, mine, ix, landed, lambda i=i: same_base(i)) for i in idxs)
+                if any_i(frozenset()):
+                    return True
+                check_deadline()
+                return any_i(landed_since(repo, p, ref))
+            if not any(answered(p) for p in later):
+                out.add(x)
+    return out
+
+
+def round_roles(repo, unreviewed, findings=None):
+    """Who must review the unreviewed commits: the size tier's roles, plus any
+    role with a standing fix-required on them, so a finding is confirmed fixed
+    by the reviewer who raised it."""
+    if not unreviewed:
+        return []
+    roles = set(required_roles(repo, unreviewed))
+    roles |= set(standing_findings(repo, unreviewed) if findings is None else findings)
+    return [r for r in required(repo) if r in roles]
+
+
+def trees(repo, shas):
+    """{sha: (parent tree, own tree)} in two git calls. Patch ids ignore line
+    numbers, so the same hunk placed elsewhere in a file shares a patch id; the
+    own tree tells them apart. A root commit has no parent tree."""
+    def log(revs):
+        if not revs:
+            return {}
+        out = git(repo, "log", "--no-walk=unsorted", "--ignore-missing", "--format=%H %T %P", *revs) or ""
+        return {p[0]: p[1:] for p in (line.split() for line in out.splitlines()) if len(p) >= 2}
+    own = log(sorted(set(shas)))
+    parents = log(sorted({v[1] for v in own.values() if len(v) > 1}))
+    return {sha: (parents.get(v[1], [None])[0] if len(v) > 1 else None, v[0]) for sha, v in own.items()}
+
+
+def covered_by_tree(repo, pids, seqs, out):
+    """Adds to out the commits whose patch a pass reviewed on the same parent
+    tree, producing the same tree: the code is what was reviewed, whatever
+    history led there."""
+    reviewed = {}
+    for _, commits in seqs:
+        for sha, pid in commits:
+            reviewed.setdefault(pid, []).append(sha)
+    candidates = {sha: pid for sha, pid in pids.items() if pid in reviewed}
+    if not candidates:
+        return
+    check_deadline()
+    known = trees(repo, list(candidates) + [r for pid in candidates.values() for r in reviewed[pid]])
+    for sha, pid in candidates.items():
+        mine = known.get(sha)
+        if mine and mine[0] and mine[1] and any(known.get(r) == mine for r in reviewed[pid]):
+            out.add(sha)
+
+
+def required_roles(repo, shas):
+    """The reviewers a round reviewing shas needs, by its size. A binary file,
+    a policy file or a commit git cannot describe counts as code."""
+    return tier(repo, round_size(repo, shas))
+
+
+def round_size(repo, shas):
+    total, tests_only = 0, True
+    for sha in shas:
+        out = git(repo, "show", "--numstat", "--format=", "--no-renames", sha)
+        if out is None:
+            return "full"
+        for line in out.splitlines():
+            parts = line.split("\t")
+            if len(parts) != 3:
+                continue
+            added, deleted, path = parts
+            if added == "-":
+                return "full"
+            if POLICY.search(path) or not TEST_OR_DOC.search(path):
+                tests_only = False
+            total += int(added) + int(deleted)
+            if total > SMALL_LINES:
+                return "full"
+    return "tests" if tests_only else "small"
+
+
+# status examines a branch's newest MAX_COMMITS commits, and fails closed on a
+# longer branch.
+MAX_COMMITS = 500
+
+
+def patch_ids(repo, span, cap=True):
+    """sha -> patch id for each commit in span that has a diff, oldest first.
+    Merges and empty commits get none. --verbatim keeps whitespace, so a
+    whitespace-only change reads as a new patch. cap limits it to the newest
+    MAX_COMMITS commits."""
+    limit = [f"--max-count={MAX_COMMITS}"] if cap else []
+    log = subprocess.run(["git", "-C", str(repo), "log", "-p", "--reverse", *limit,
+                          "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+                          "--format=commit %H", *span],
+                         capture_output=True)
+    if log.returncode != 0 or not log.stdout:
+        return {}
+    r = subprocess.run(["git", "-C", str(repo), "patch-id", "--verbatim"],
+                       input=log.stdout, capture_output=True)
+    out = {}
+    for line in r.stdout.decode(errors="replace").splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            out[parts[1]] = parts[0]
+    return out
+
+
+class marker_lock:
+    """An exclusive lock over the repository's markers, so two reviewers
+    recording at once cannot overwrite each other's verdict."""
+
+    def __init__(self, repo):
+        self.path = marker_dir(repo) / ".lock"
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.f = self.path.open("a")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *_):
+        fcntl.flock(self.f, fcntl.LOCK_UN)
+        self.f.close()
+
+
+def save(repo, sha, m):
+    d = marker_dir(repo)
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / f".{sha}.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(m, indent=1))
+    tmp.replace(d / f"{sha}.json")
+
+
+def sequence(repo, sha, m):
+    """[sha, patch id] for each commit a pass at sha covered, oldest first: every
+    commit from the fork point to sha. A marker written before this field
+    existed gets it on first read."""
+    if isinstance(m.get("commits"), list):
+        return [tuple(c) for c in m["commits"]]
+    if not git(repo, "rev-parse", "--verify", "-q", sha + "^{commit}"):
+        return []
+    ref = base_ref(repo)
+    base = git(repo, "merge-base", sha, ref) if ref else None
+    span = [f"{base}..{sha}"] if base else [sha, "--not", "--remotes"]
+    commits = list(patch_ids(repo, span).items())
+    # A pass over more than MAX_COMMITS was never read in full, so it covers
+    # nothing by patch.
+    if int(git(repo, "rev-list", "--count", *span) or 0) > MAX_COMMITS:
+        commits = []
+    m["commits"] = [list(c) for c in commits]
+    m.pop("covers", None)
+    m.pop("sequence", None)
+    try:
+        save(repo, sha, m)
+    except OSError:
+        pass
+    return commits
+
+
+def reviewed_sequences(repo):
+    """(sha, commits) for every passed marker in the repository."""
+    out = []
+    for sha, m in markers(repo):
+        if is_passed(repo, m):
+            commits = sequence(repo, sha, m)
+            if commits:
+                out.append((sha, commits))
+    return out
+
+
+# The gate hook has a 15 s timeout, and a hook that times out issues no deny,
+# so the push would go through. Past this many seconds the patch matching
+# stops, and every commit it has not covered stays unreviewed.
+def _deadline():
+    try:
+        return float(os.environ.get("REVIEW_GATE_DEADLINE") or 10)
+    except ValueError:
+        return 10.0
+
+
+DEADLINE_SECONDS = _deadline()
+# The whole gate hook, ref expansion included, denies once it runs this long,
+# still inside the hook's 15 s timeout.
+WATCHDOG_SECONDS = 12
+_started = time.monotonic()
+
+
+class OutOfTime(Exception):
+    pass
+
+
+def check_deadline():
+    if time.monotonic() - _started > DEADLINE_SECONDS:
+        raise OutOfTime()
+
+
+timed_out = []
+
+
+def covered_by_patch(pids, seqs):
+    """Commits whose exact patch (--verbatim) any pass reviewed, whatever its
+    order or position on this branch and whichever pass reviewed it. pids maps
+    each commit on the branch to its patch id. A patch that has since merged
+    into the default branch stays in its pass's sequence and does no harm: it
+    only matches a commit that carries the same patch."""
+    # Out of time, nothing matches by patch and the rest stays unreviewed.
+    try:
+        check_deadline()
+    except OutOfTime:
+        timed_out.append("patch")
+        return set()
+    reviewed = {pid for _, commits in seqs for _, pid in commits}
+    return {sha for sha, pid in pids.items() if pid in reviewed}
 
 
 def base_ref(repo):
@@ -165,34 +650,90 @@ def base_ref(repo):
 
 
 def status(repo, head="HEAD"):
+    timed_out.clear()
     head = git(repo, "rev-parse", "--verify", "-q", head + "^{commit}")
     if not head:
         return {"repo": repo, "head": None, "base_ref": None, "base": None, "last_passed": None,
-                "review_from": None, "passed": False, "needs_review": False,
-                "required": list(required(repo))}
+                "unreviewed": [], "required_roles": [], "standing_findings": {}, "passed": False,
+                "needs_review": False, "required": list(required(repo))}
     ref = base_ref(repo)
     base = git(repo, "merge-base", head, ref) if ref else None
     span = [f"{base}..{head}"] if base else [head, "--not", "--remotes"]
-    shas = (git(repo, "rev-list", "--max-count=500", *span) or "").split()
+    shas = (git(repo, "rev-list", f"--max-count={MAX_COMMITS}", *span) or "").split()
+    if not required(repo):
+        # The policy skips every reviewer, which turns the gate off here.
+        return {"repo": repo, "head": head, "base_ref": ref, "base": base, "last_passed": None,
+                "unreviewed": [], "required_roles": [], "standing_findings": {}, "passed": True,
+                "needs_review": False, "required": [], "timed_out": False}
     last = next((s for s in shas if passed(repo, s)), None)
+    below = set((git(repo, "rev-list", f"{base}..{last}" if base else last) or "").split()) if last else set()
+    # Ancestry of a passed commit covering everything leaves nothing to match.
+    pids = seqs = None
+    if all(s in below for s in shas):
+        matched = set()
+    else:
+        pids, seqs = patch_ids(repo, span), reviewed_sequences(repo)
+        matched = covered_by_patch(pids, seqs)
+        try:
+            covered_by_tree(repo, {s: p for s, p in pids.items() if s not in matched}, seqs, matched)
+        except OutOfTime:
+            timed_out.append("tree")
+    covered = (below | matched) & set(shas)
+    try:
+        held = held_by_findings(repo, span, shas, pids, covered, seqs, ref)
+    except OutOfTime:
+        # Unchecked, a fix-required could sit on any covered commit or a patch
+        # copy of one, so none of them counts as covered.
+        held = covered
+        timed_out.append("held")
+    below -= held
+    matched -= held
+    unreviewed = [s for s in shas if s not in below and s not in matched]
+    try:
+        findings = standing_findings(repo, unreviewed, pids)
+    except OutOfTime:
+        # Unchecked findings fail closed: every reviewer is asked.
+        findings = {r: [] for r in required(repo)}
+        timed_out.append("findings")
+    # Past MAX_COMMITS the older commits are never examined. A passed commit
+    # covers its ancestors, so they are reviewed when the oldest examined
+    # commit sits below one. Otherwise only ancestry counts, and a patch match
+    # does not, since the commits under it were never seen.
+    if len(shas) == MAX_COMMITS and shas[-1] not in below and \
+            git(repo, "rev-list", "--count", *span) != str(MAX_COMMITS):
+        unreviewed = [s for s in shas if s not in below]
     return {
         "repo": repo,
         "head": head,
         "base_ref": ref,
         "base": base,
         "last_passed": last,
-        "review_from": last or base,
-        "passed": head == last,
-        "needs_review": bool(shas) and head != last,
+        # The commits no pass covers, newest first. A rebase keeps a commit's
+        # patch, and any pass's patch counts wherever it sits, so only new or
+        # changed patches land here, along with any commit whose fix-required
+        # no later pass answers with the fix on this branch.
+        "unreviewed": unreviewed,
+        # Who must review the unreviewed commits.
+        "required_roles": round_roles(repo, unreviewed, findings),
+        # Every reviewer this repository's policy names. A full round needs
+        # all of them.
         "required": list(required(repo)),
+        # Roles with a fix-required on these commits or their patches, and the
+        # commits that carry it. The finding stands until that reviewer passes
+        # a commit that changes something since.
+        "standing_findings": findings,
+        "passed": bool(shas) and not unreviewed,
+        "needs_review": bool(unreviewed),
+        # Patch matching stopped at the deadline, so some commits may be
+        # reviewed but not recognised as such.
+        "timed_out": bool(timed_out),
     }
 
 
 # ---------------------------------------------------------------- record
 
-def final_report(payload):
-    """The report the reviewer delivered: its last SubagentHandback message when it
-    used one, otherwise its final assistant message. Earlier drafts never count."""
+def handback_report(payload):
+    """The reviewer's last SubagentHandback message, or None."""
     handback = None
     tp = payload.get("agent_transcript_path")
     if tp:
@@ -212,7 +753,7 @@ def final_report(payload):
                             handback = m
         except OSError:
             pass
-    return handback if handback is not None else (payload.get("last_assistant_message") or "")
+    return handback
 
 
 def parse(text):
@@ -226,11 +767,62 @@ def parse(text):
     return {"repo": field("REPO"), "sha": field("REVIEWED"), "verdict": verdict}
 
 
+STATE = Path(os.environ.get("REVIEW_GATE_STATE") or Path.home() / ".claude" / "state")
+LOG = STATE / "review-gate.log"
+ATTEMPTS = STATE / "review-gate-attempts"
+# How many times one reviewer is sent back to deliver its report again before
+# the gate gives up on it. Claude Code sets stop_hook_active on a reviewer's
+# first stop too, so that flag cannot tell a retry from a first try.
+MAX_REFUSALS = 2
+
+
+def log(role, payload, outcome):
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a") as f:
+            f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {role} "
+                    f"agent={payload.get('agent_id')} {outcome}\n")
+    except OSError:
+        pass
+
+
+def refusals(payload):
+    """Counts this reviewer's refusals, returning the count before this one."""
+    agent = re.sub(r"[^\w-]", "_", str(payload.get("agent_id") or "unknown"))
+    f = ATTEMPTS / agent
+    try:
+        n = int(f.read_text())
+    except (OSError, ValueError):
+        n = 0
+    try:
+        ATTEMPTS.mkdir(parents=True, exist_ok=True)
+        f.write_text(str(n + 1))
+    except OSError:
+        pass
+    return n
+
+
+def read_report(payload):
+    """The parsed report the reviewer delivered: its SubagentHandback when it used
+    one, otherwise its final assistant message. The hook can fire before the
+    handback reaches the transcript, so the transcript is read again for a few
+    seconds before the final message counts. A draft header in that message
+    would otherwise beat the handback."""
+    if payload.get("agent_transcript_path"):
+        for i in range(12):
+            text = handback_report(payload)
+            if text is not None:
+                return parse(text)
+            if i < 11:
+                time.sleep(0.25)
+    return parse(payload.get("last_assistant_message") or "")
+
+
 def record(payload):
     role = payload.get("agent_type") or ""
     if role not in known_reviewers():
         return 0
-    found = parse(final_report(payload))
+    found = read_report(payload)
     problem = None
     if not found:
         problem = ("no REPO, REVIEWED and VERDICT header lines in the report, or VERDICT is not "
@@ -243,21 +835,58 @@ def record(payload):
         elif not sha:
             problem = f"REVIEWED {found['sha']!r} is not a commit in {repo}"
     if problem:
-        if payload.get("stop_hook_active"):
+        if refusals(payload) >= MAX_REFUSALS:
+            log(role, payload, f"gave up: {problem}")
             print(f"review-gate: {role} review not recorded: {problem}", file=sys.stderr)
             return 0
+        log(role, payload, f"refused: {problem}")
         print(f"review-gate could not record this review: {problem}. Deliver your report again, "
               "starting with the three lines REPO, REVIEWED and VERDICT exactly as your instructions show.",
               file=sys.stderr)
         return 2
-    d = marker_dir(repo)
-    d.mkdir(parents=True, exist_ok=True)
-    m = load(repo, sha)
-    m[role] = {"verdict": found["verdict"], "agent_id": payload.get("agent_id"),
-               "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-    tmp = d / f".{sha}.{os.getpid()}.tmp"
-    tmp.write_text(json.dumps(m, indent=1))
-    tmp.replace(d / f"{sha}.json")
+    # Who the round needs is worked out before the lock: it runs status, which
+    # can take seconds, and parallel reviewers must not wait on each other. It
+    # runs for every pass, to check the pass against standing findings.
+    pre = load(repo, sha)
+    st = status(repo, sha) if "required" not in pre or found["verdict"] == "pass" else None
+    needed = None if "required" in pre else (st["required_roles"] or list(required(repo)))
+    if st and found["verdict"] == "pass" and st["standing_findings"].get(role):
+        # The round changes nothing but copies of the failed patches: an empty
+        # commit, or a rebase that carried them unchanged.
+        # A verdict changed on the failed commit itself, as after a contest, is
+        # the reviewer's call; only security is held there, below.
+        failed = {own_patch_id(repo, f) for f in st["standing_findings"][role] if f != sha}
+        new = {own_patch_id(repo, c) for c in st["unreviewed"]} - {None}
+        unchanged = [f for f in st["standing_findings"][role] if f != sha] if failed and new <= failed else []
+        if unchanged:
+            # Asking again about code that has not changed since the finding
+            # does not clear it.
+            log(role, payload, f"refused pass for {sha}: nothing changed since fix-required on {unchanged[0]}")
+            print(f"review-gate did not record this pass: nothing changed since {role} returned fix-required "
+                  f"on {unchanged[0][:12]}. Fix the finding, or ask the user.", file=sys.stderr)
+            return 0
+    with marker_lock(repo):
+        m = load(repo, sha)
+        if "required" not in m and not any(isinstance(m.get(r), dict) for r in known_reviewers()):
+            # The round's first verdict fixes which reviewers it needs. A
+            # marker already holding verdicts without the list predates the
+            # size tiers, and keeps counting as a small round.
+            m["required"] = needed or list(required(repo))
+        if role == SECURITY and verdict(m, role) == "fix-required" and found["verdict"] == "pass":
+            # A security finding is cleared by a fix in a new commit, or by the
+            # user, never by asking again about the same commit.
+            log(role, payload, f"kept fix-required for {sha}: a pass cannot replace it on the same commit")
+            print("review-gate kept the earlier security fix-required on this commit. Fix the finding in a "
+                  "new commit, or ask the user.", file=sys.stderr)
+            return 0
+        m[role] = {"verdict": found["verdict"], "agent_id": payload.get("agent_id"),
+                   "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")}
+        for k in ("covers", "sequence", "commits"):
+            m.pop(k, None)
+        save(repo, sha, m)
+        if is_passed(repo, m):
+            sequence(repo, sha, m)
+    log(role, payload, f"recorded {found['verdict']} for {sha} in {repo}")
     return 0
 
 
@@ -650,6 +1279,7 @@ def expand(repo, rev):
 
 
 def deny(reason):
+    signal.alarm(0)  # decided: a late watchdog must not write a second answer
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
@@ -674,13 +1304,20 @@ def check(targets):
             st = status(repo, sha)
             if st["needs_review"]:
                 m = load(repo, sha)
-                got = ", ".join(f"{r}: {m[r].get('verdict')}" for r in required(repo) if isinstance(m.get(r), dict)) or "no reviews yet"
-                blocked.append(f"{repo} at {sha[:12]} ({got}; review range "
-                               f"{(st['review_from'] or '')[:12] or 'root'}..{sha[:12]})")
+                need = m.get("required") or st["required_roles"]
+                got = ", ".join(f"{r}: {verdict(m, r) or 'missing'}" for r in need)
+                todo = " ".join(s[:12] for s in st["unreviewed"][:20])
+                if len(st["unreviewed"]) > 20:
+                    todo += f" (+{len(st['unreviewed']) - 20} more)"
+                late = "; patch matching ran out of time, so some may be reviewed already" if st.get("timed_out") else ""
+                blocked.append(f"{repo} at {sha[:12]} ({got}; unreviewed commits: {todo}{late})")
     return blocked, unchecked
 
 
 def gate(payload):
+    stall = os.environ.get("REVIEW_GATE_TEST_STALL") or ""
+    if stall.isascii() and stall.isdigit():
+        time.sleep(int(stall))  # lets the test reach the watchdog
     if OFF.exists():
         return 0
     tool = payload.get("tool_name") or ""
@@ -726,10 +1363,10 @@ def gate(payload):
                        "Check the branch name and the directory."))
     if not blocked:
         return 0
-    return deny("Blocked by review-gate: these commits have not passed their required reviews: "
+    return deny("Blocked by review-gate: these commits have not passed the reviews their round requires: "
                 + "; ".join(blocked)
-                + f". Commit your work, then follow the {SKILL} skill, which runs the reviewers listed under "
-                "`required` in `review-gate status` and records their verdicts. Do not write review-gate marker files "
+                + f". Commit your work, then follow the {SKILL} skill, which runs the reviewers the round "
+                "requires and records their verdicts. Do not write review-gate marker files "
                 "yourself. If a blocking finding looks wrong, ask the user.")
 
 
@@ -746,8 +1383,19 @@ def main():
     if cmd == "record":
         return record(payload)
     if cmd == "gate":
+        def overrun(*_):
+            deny("Blocked by review-gate: checking this push ran past its time limit, so it "
+                 "was refused rather than let through when the hook timed out. Push fewer refs at once.")
+            sys.stdout.flush()
+            os._exit(0)
+        signal.signal(signal.SIGALRM, overrun)
+        override = os.environ.get("REVIEW_GATE_WATCHDOG") or ""
+        ok = override.isascii() and override.isdigit()
+        signal.alarm(min(max(int(override), 1), WATCHDOG_SECONDS) if ok else WATCHDOG_SECONDS)
         try:
-            return gate(payload)
+            code = gate(payload)
+            signal.alarm(0)
+            return code
         except Exception as e:  # fail closed, loudly
             return deny(f"review-gate crashed ({type(e).__name__}: {e}). Tell the user; they can turn the "
                         "gate off with `touch ~/.claude/.review-gate-off`.")
