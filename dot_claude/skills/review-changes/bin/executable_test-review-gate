@@ -170,6 +170,13 @@ HOME="$T/home" check allow "git push origin sec-only"
 HOME="$T/home" check deny  "git push origin unreviewed"
 printf '{"repos": {"%s": {"skip": ["staff", "security"]}}}' "$TOP" > "$P"
 HOME="$T/home" check allow "git push origin sec-only"
+HOME="$T/home" check deny  "git push origin unreviewed"
+q "$W" checkout -b staff-only main; q "$W" commit --allow-empty -m f
+F="$(git -C "$W" rev-parse HEAD)"
+printf 'REPO: %s\nREVIEWED: %s\nVERDICT: pass\n' "$W" "$F" |
+  jq -Rs '{agent_type:"staff-reviewer", last_assistant_message:.}' | "$G" record
+q "$W" checkout reviewed
+HOME="$T/home" check deny  "git push origin staff-only"
 printf '{"repos": {"%s": {"skip": ["security"]}}}' "$TOP" > "$P"
 HOME="$T/home" check deny  "git push origin sec-only"
 printf '{"repos": ' > "$P"
