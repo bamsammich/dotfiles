@@ -207,12 +207,12 @@ expect "a whitespace-only change is a new patch" 1 "$(unrev b3)"
 q "$S" checkout -b b4 "$OLD1"; echo two > "$S/two"; echo extra >> "$S/two"; q "$S" add two; q "$S" commit -m two
 expect "a commit whose patch changed in a rebase needs review" 1 "$(unrev b4)"
 q "$S" checkout -b b5 main; q "$S" cherry-pick "$(git -C "$S" rev-parse b2)"
-expect "a reviewed patch cherry-picked without the commits below it needs review" 1 "$(unrev b5)"
+expect "a reviewed patch cherry-picked without the commits below it stays reviewed" 0 "$(unrev b5)"
 q "$S" checkout -b c main
 for f in x y z; do echo "$f" > "$S/$f"; q "$S" add "$f"; q "$S" commit -m "$f"; done
 pass "$(git -C "$S" rev-parse c)"
 q "$S" checkout -b b6 c; q "$S" rebase -q --onto c~2 c~1 b6
-expect "a reviewed patch whose reviewed predecessor was dropped needs review" 1 "$(unrev b6)"
+expect "a reviewed patch whose reviewed predecessor was dropped stays reviewed" 0 "$(unrev b6)"
 
 # A stack's bottom branch merges into main in each of the ways a forge merges
 # it, and the top is rebased onto main with a new committer date, so its SHA
@@ -271,7 +271,7 @@ expect "a top branch on a squashed single-commit bottom and middle needs no revi
   "$("$G" status "$R" | jq -r '.unreviewed | length')"
 
 # A squash that is not the reviewed bottom, such as a bottom changed before
-# it merged, still leaves the top needing review.
+# it merged, leaves the top's unchanged patch reviewed.
 R="$T/merge-changed"
 git init -q --bare "$R.git"; git clone -q "$R.git" "$R" 2>/dev/null
 q "$R" commit --allow-empty -m init; q "$R" push origin HEAD:main; q "$R" remote set-head origin main
@@ -285,18 +285,60 @@ for role in security-reviewer staff-reviewer intent-reviewer; do
 q "$R" checkout -b landing origin/main; echo other > "$R/one"; q "$R" add one; q "$R" commit -m "one, changed (#1)"
 q "$R" push origin landing:main; q "$R" fetch -q origin
 q "$R" checkout -b m3 origin/main; GIT_COMMITTER_DATE=2001-01-01T00:00:00 q "$R" cherry-pick "$TOP"
-expect "a top branch on a bottom that merged changed needs review" 1 \
+expect "an unchanged top branch on a bottom that merged changed needs no review" 0 \
   "$("$G" status "$R" | jq -r '.unreviewed | length')"
 
-# Two passes reviewed a,b and c,d. A branch that interleaves them was never
-# reviewed in that order.
+# Two passes reviewed a,b and c,d. A branch that interleaves them carries only
+# reviewed patches.
 q "$S" checkout -b i1 main; for f in ia ib; do echo "$f" > "$S/$f"; q "$S" add "$f"; q "$S" commit -m "$f"; done
 pass "$(git -C "$S" rev-parse i1)"
 q "$S" checkout -b i2 main; for f in ic id; do echo "$f" > "$S/$f"; q "$S" add "$f"; q "$S" commit -m "$f"; done
 pass "$(git -C "$S" rev-parse i2)"
 q "$S" checkout -b i3 main
 for c in i2~1 i1~1 i1 i2; do q "$S" cherry-pick "$(git -C "$S" rev-parse "$c")"; done
-expect "commits from two passes interleaved need review" 1 "$([ "$(unrev i3)" -gt 0 ] && echo 1 || echo 0)"
+expect "commits from two passes interleaved stay reviewed" 0 "$(unrev i3)"
+
+# A three-branch stack passed at its top. A fix lands on the bottom branch and
+# passes there, and the branches above are rebased onto it unchanged. The
+# lower pass reviewed the fix; the top pass still covers everything above it.
+SS="$T/stack-fix"; git clone -q "$T/origin" "$SS" 2>/dev/null
+spass() { for role in security-reviewer staff-reviewer intent-reviewer; do
+  printf 'REPO: %s\nREVIEWED: %s\nVERDICT: pass\n' "$SS" "$1" |
+    jq -Rs --arg t "$role" '{agent_type:$t, last_assistant_message:.}' | "$G" record; done; }
+sunrev() { git -C "$SS" checkout -q "$1"; "$G" status "$SS" | jq -r '.unreviewed | length'; }
+q "$SS" checkout -b k1; echo one > "$SS/one"; q "$SS" add one; q "$SS" commit -m one
+q "$SS" checkout -b k2; echo two > "$SS/two"; q "$SS" add two; q "$SS" commit -m two
+q "$SS" checkout -b k3; echo three > "$SS/three"; q "$SS" add three; q "$SS" commit -m three
+spass "$(git -C "$SS" rev-parse k3)"
+OLDK1="$(git -C "$SS" rev-parse k1)"
+q "$SS" checkout k1; echo fix >> "$SS/one"; q "$SS" commit -am fix
+spass "$(git -C "$SS" rev-parse k1)"
+q "$SS" rebase -q --onto k1 "$OLDK1" k2; OLDK2="$(git -C "$SS" rev-parse ORIG_HEAD)"
+q "$SS" rebase -q --onto k2 "$OLDK2" k3
+expect "a stack rebased onto a fix a lower pass reviewed needs no review at the top" 0 "$(sunrev k3)"
+expect "the middle of that stack needs no review" 0 "$(sunrev k2)"
+
+# A conflict resolved by hand in the middle of a reviewed branch: only the
+# commit whose patch changed asks for review.
+R="$T/conflict"
+git init -q --bare "$R.git"; git clone -q "$R.git" "$R" 2>/dev/null
+seq 1 20 > "$R/x"; q "$R" add x; q "$R" commit -m init; q "$R" push origin HEAD:main; q "$R" remote set-head origin main
+q "$R" checkout -b cf; sed -i.bak 's/^2$/two/' "$R/x"; q "$R" commit -am a
+sed -i.bak 's/^15$/fifteen/' "$R/x"; q "$R" commit -am b
+echo y > "$R/y"; q "$R" add y; q "$R" commit -m c; rm -f "$R/x.bak"
+CTOP="$(git -C "$R" rev-parse cf)"
+for role in security-reviewer staff-reviewer intent-reviewer; do
+  printf 'REPO: %s\nREVIEWED: %s\nVERDICT: pass\n' "$R" "$CTOP" |
+    jq -Rs --arg t "$role" '{agent_type:$t, last_assistant_message:.}' | "$G" record; done
+q "$R" checkout -q -b mainline origin/main; sed -i.bak 's/^15$/FIFTEEN/' "$R/x"; rm -f "$R/x.bak"
+q "$R" commit -am upstream; q "$R" push origin mainline:main; q "$R" fetch -q origin
+q "$R" checkout -q cf; q "$R" rebase origin/main
+# The resolution is new code, so the commits above it sit on a new tree too.
+grep -Ev '^(<<<<<<<|=======|>>>>>>>|FIFTEEN$)' "$R/x" | sed 's/^fifteen$/Fifteen/' > "$R/x.new"; mv "$R/x.new" "$R/x"
+q "$R" add x; GIT_EDITOR=true q "$R" rebase --continue
+expect "the conflict resolved by hand" Fifteen "$(sed -n 15p "$R/x")"
+expect "the hand-resolved commit is the only one asking for review" \
+  "$(git -C "$R" log -1 --format=%H cf~1)" "$("$G" status "$R" | jq -r '.unreviewed | join(",")')"
 
 # A branch longer than the 500 commits status examines, each commit with a real
 # patch. Passed at its head, every commit below is reviewed, and only a new
