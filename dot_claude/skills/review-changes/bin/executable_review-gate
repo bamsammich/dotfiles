@@ -1,17 +1,39 @@
 #!/usr/bin/env -S python3 -I
-"""review-gate: security and staff review markers for git commits.
+"""review-gate: review markers for git commits.
 
-  review-gate status [repo]   JSON: head, base, the range still to review, and
-                              whether head has passed both reviews.
-  review-gate record          SubagentStop hook. Reads a security-reviewer or
-                              staff-reviewer report and stores its verdict.
+  review-gate status [repo]   JSON: head, base, the range still to review, the
+                              reviewers this repository requires, and whether
+                              head has passed them.
+  review-gate record          SubagentStop hook. Reads a reviewer's report and
+                              stores its verdict.
   review-gate gate            PreToolUse hook. Denies `git push`, `gh pr create`
                               and pull_request_create tools unless the pushed
-                              commit passed both reviews.
+                              commit passed every required reviewer.
 
 Markers live in <git common dir>/review-gate/<sha>.json, shared by every
 worktree of a repository and never committed. `touch ~/.claude/.review-gate-off`
 turns the gate off.
+
+~/.claude/review-gate-policy.json names the reviewers. A reviewer is an agent
+type, and the agent's report must open with the REPO, REVIEWED and VERDICT
+lines:
+
+  {"reviewers": ["security-reviewer", "staff-reviewer"],
+   "repos": {"github.com/owner/name": {"add": ["perf-reviewer"],
+                                       "skip": ["staff-reviewer"]}}}
+
+`reviewers` is the default list; an empty one counts as malformed, since
+.review-gate-off is the switch for turning the gate off everywhere. A
+repository entry adds to it and skips from it, and skipping every reviewer
+turns the gate off for that repository. `security` and `staff` are reserved:
+markers written under those old names count for security-reviewer and
+staff-reviewer. A key is
+the repository's origin URL without scheme, user or `.git` (the host lowercase,
+owner and name in the URL's case), or its absolute top-level path as
+`git rev-parse --show-toplevel` prints it, which covers that one checkout and
+not its worktrees. With no policy file, or one that does not parse, the
+default is security-reviewer and staff-reviewer. A repository entry that does
+not parse falls back to the default list.
 """
 import json
 import os
@@ -23,8 +45,10 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
-ROLES = {"security-reviewer": "security", "staff-reviewer": "staff"}
+DEFAULT_REVIEWERS = ("security-reviewer", "staff-reviewer")
+LEGACY = {"security": "security-reviewer", "staff": "staff-reviewer"}
 OFF = Path.home() / ".claude" / ".review-gate-off"
+POLICY = Path.home() / ".claude" / "review-gate-policy.json"
 SKILL = "review-changes"
 
 
@@ -44,15 +68,85 @@ def marker_dir(repo):
 
 
 def load(repo, sha):
+    """The marker for one commit, keyed by reviewer. Markers written before
+    reviewers were configurable used the short names in LEGACY."""
     try:
-        return json.loads((marker_dir(repo) / f"{sha}.json").read_text())
+        m = json.loads((marker_dir(repo) / f"{sha}.json").read_text())
     except (OSError, ValueError):
         return {}
+    if not isinstance(m, dict):
+        return {}
+    return {LEGACY.get(k, k): v for k, v in m.items()}
+
+
+def remote_key(url):
+    """github.com/owner/name from any of the URL shapes git accepts."""
+    u = url.strip()
+    scheme = re.match(r"^[a-z][a-z0-9+.-]*://", u)
+    if scheme:
+        u = u[scheme.end():]
+    u = re.sub(r"^[^@/]+@", "", u)
+    if not scheme:
+        u = u.replace(":", "/", 1)
+    u = re.sub(r"(\.git)?/*$", "", u)
+    host, _, path = u.partition("/")
+    return f"{host.lower()}/{path}" if path else host.lower()
+
+
+def names(value):
+    """A list of reviewer names, or None when the value is not one."""
+    if isinstance(value, list) and all(isinstance(v, str) and v for v in value):
+        return value
+    return None
+
+
+@lru_cache(maxsize=None)
+def policy():
+    """(default reviewers, repository entries) from the policy file."""
+    try:
+        p = json.loads(POLICY.read_text())
+    except (OSError, ValueError):
+        return DEFAULT_REVIEWERS, {}
+    if not isinstance(p, dict):
+        return DEFAULT_REVIEWERS, {}
+    default = names(p.get("reviewers"))
+    repos = p.get("repos")
+    return (tuple(default) if default else DEFAULT_REVIEWERS,
+            repos if isinstance(repos, dict) else {})
+
+
+def known_reviewers():
+    """Every agent type whose report review-gate records."""
+    default, repos = policy()
+    known = set(DEFAULT_REVIEWERS) | set(default)
+    for entry in repos.values():
+        if isinstance(entry, dict):
+            known |= set(names(entry.get("add")) or [])
+    return known
+
+
+@lru_cache(maxsize=None)
+def required(repo):
+    """The reviewers this repository must pass, in policy order."""
+    default, repos = policy()
+    url = git(repo, "remote", "get-url", "origin")
+    keys = [str(repo)] + ([remote_key(url)] if url else [])
+    entry = next((repos[k] for k in keys if k in repos), None)
+    if not isinstance(entry, dict):
+        return default
+    add, skip = names(entry.get("add", [])), names(entry.get("skip", []))
+    if add is None or skip is None:
+        return default
+    out = []
+    for r in (*default, *add):
+        if r not in skip and r not in out:
+            out.append(r)
+    return tuple(out)
 
 
 def passed(repo, sha):
     m = load(repo, sha)
-    return all(m.get(r, {}).get("verdict") == "pass" for r in ROLES.values())
+    return all(m.get(r, {}).get("verdict") == "pass" for r in required(repo))
 
 
 def base_ref(repo):
@@ -74,7 +168,8 @@ def status(repo, head="HEAD"):
     head = git(repo, "rev-parse", "--verify", "-q", head + "^{commit}")
     if not head:
         return {"repo": repo, "head": None, "base_ref": None, "base": None, "last_passed": None,
-                "review_from": None, "passed": False, "needs_review": False}
+                "review_from": None, "passed": False, "needs_review": False,
+                "required": list(required(repo))}
     ref = base_ref(repo)
     base = git(repo, "merge-base", head, ref) if ref else None
     span = [f"{base}..{head}"] if base else [head, "--not", "--remotes"]
@@ -89,6 +184,7 @@ def status(repo, head="HEAD"):
         "review_from": last or base,
         "passed": head == last,
         "needs_review": bool(shas) and head != last,
+        "required": list(required(repo)),
     }
 
 
@@ -131,8 +227,8 @@ def parse(text):
 
 
 def record(payload):
-    role = ROLES.get(payload.get("agent_type") or "")
-    if not role:
+    role = payload.get("agent_type") or ""
+    if role not in known_reviewers():
         return 0
     found = parse(final_report(payload))
     problem = None
@@ -578,7 +674,7 @@ def check(targets):
             st = status(repo, sha)
             if st["needs_review"]:
                 m = load(repo, sha)
-                got = ", ".join(f"{r}: {m[r]['verdict']}" for r in ROLES.values() if r in m) or "no reviews yet"
+                got = ", ".join(f"{r}: {m[r].get('verdict')}" for r in required(repo) if isinstance(m.get(r), dict)) or "no reviews yet"
                 blocked.append(f"{repo} at {sha[:12]} ({got}; review range "
                                f"{(st['review_from'] or '')[:12] or 'root'}..{sha[:12]})")
     return blocked, unchecked
@@ -630,10 +726,10 @@ def gate(payload):
                        "Check the branch name and the directory."))
     if not blocked:
         return 0
-    return deny("Blocked by review-gate: these commits have not passed both the security and the staff review: "
+    return deny("Blocked by review-gate: these commits have not passed their required reviews: "
                 + "; ".join(blocked)
-                + f". Commit your work, then follow the {SKILL} skill, which runs security-reviewer and "
-                "staff-reviewer in parallel and records their verdicts. Do not write review-gate marker files "
+                + f". Commit your work, then follow the {SKILL} skill, which runs the reviewers listed under "
+                "`required` in `review-gate status` and records their verdicts. Do not write review-gate marker files "
                 "yourself. If a blocking finding looks wrong, ask the user.")
 
 
