@@ -40,4 +40,4 @@ The helper lives at `~/.claude/skills/review-changes/bin/review-gate`. After cha
 - After three rounds that still end in `fix-required`, stop and show the user the open findings.
 - When a blocking finding looks wrong, ask the user. Never argue around it, and never write files under `review-gate/` yourself.
 - Only the user turns the gate off, with `touch ~/.claude/.review-gate-off`. Never create that file.
-- Only the user changes `~/.claude/review-gate-policy.json`, which can drop the staff review for a repository. The security review cannot be dropped. Never edit that file to get a push through. When the user asks to skip the staff review for a repository, add the entry through the dotfiles repository, where it is reviewed like any other change.
+- Only the user changes `~/.claude/review-gate-policy.json`, which can drop the staff review for a repository. The security review cannot be dropped. Never edit that file, or a repository's `origin` URL, to get a push through. When the user asks to skip the staff review for a repository, add the entry through the dotfiles repository, where it is reviewed like any other change.

@@ -183,5 +183,13 @@ for url in ssh://git@github.com/o/r git@github.com:o/r.git https://github.com/o/
   if [ "$got" = '["security"]' ]; then echo "ok    policy key matches $url"; else echo "FAIL  policy key for $url gave $got"; fails=$((fails+1)); fi
 done
 q "$W" remote set-url origin "$T/origin"
+# The shipped policy parses and drops the staff review for this repository.
+SHIPPED="$(dirname "$0")/../../../review-gate-policy.json"
+if [ -f "$SHIPPED" ]; then
+  cp "$SHIPPED" "$P"; q "$W" remote set-url origin https://github.com/bamsammich/dotfiles.git
+  got="$(HOME="$T/home" "$G" status "$W" | jq -c .required)"
+  if [ "$got" = '["security"]' ]; then echo "ok    shipped policy skips staff for dotfiles"; else echo "FAIL  shipped policy gave $got"; fails=$((fails+1)); fi
+  q "$W" remote set-url origin "$T/origin"
+fi
 
 echo; [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
