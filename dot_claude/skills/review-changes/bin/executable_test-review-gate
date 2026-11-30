@@ -364,6 +364,44 @@ printf '{"required": ["security-reviewer"], "security-reviewer": {"verdict": "pa
 expect "a later pass without the failing reviewer leaves the commit unreviewed" "$(git -C "$LT" rev-parse r1)" \
   "$("$G" status "$LT" | jq -r '.unreviewed | join(",")')"
 
+# A replay that drops the fix: A, F, G, H, where G fixes the security finding
+# on F and H passed. Replayed as A, F, H, the defect is back and F asks again.
+q "$LT" checkout -b d1 main; echo a > "$LT/dA"; q "$LT" add dA; q "$LT" commit -m A
+echo 'eval($input)' > "$LT/dF"; q "$LT" add dF; q "$LT" commit -m F
+verdicts "$(git -C "$LT" rev-parse d1)" fix-required security-reviewer
+echo safe > "$LT/dF"; q "$LT" commit -am G; echo h > "$LT/dH"; q "$LT" add dH; q "$LT" commit -m H
+verdicts "$(git -C "$LT" rev-parse d1)" pass security-reviewer staff-reviewer intent-reviewer
+expect "a branch with its fix passes" true "$(lst d1 | jq -r .passed)"
+q "$LT" checkout -b d2 main
+for c in d1~3 d1~2 d1; do q "$LT" cherry-pick "$(git -C "$LT" rev-parse "$c")"; done
+expect "a replay that dropped the fix still carries the defect" 'eval($input)' "$(cat "$LT/dF")"
+expect "a replay that dropped the fix is not passed" false "$(lst d2 | jq -r .passed)"
+expect "the failed commit's copy asks for review" "$(git -C "$LT" rev-parse d2~1)" \
+  "$(lst d2 | jq -r '.unreviewed | join(",")')"
+expect "the security reviewer is required for it" true \
+  "$(lst d2 | jq -r '.required_roles | index("security-reviewer") != null')"
+# A sibling's fix: s2 passes over s1, staff then fails s1, and a fix lands on
+# s1 and passes. s2, not rebased, has no fix and does not pass.
+q "$LT" checkout -b s1 main; echo low4 > "$LT/low4"; q "$LT" add low4; q "$LT" commit -m low4
+SF="$(git -C "$LT" rev-parse s1)"
+q "$LT" checkout -b s2; echo high4 > "$LT/high4"; q "$LT" add high4; q "$LT" commit -m high4
+verdicts "$(git -C "$LT" rev-parse s2)" pass security-reviewer staff-reviewer intent-reviewer
+verdicts "$SF" fix-required staff-reviewer
+q "$LT" checkout -q s1; echo fixed >> "$LT/low4"; q "$LT" commit -qam fix
+verdicts "$(git -C "$LT" rev-parse s1)" pass security-reviewer staff-reviewer intent-reviewer
+expect "an upper branch not rebased onto its sibling's fix is not passed" false "$(lst s2 | jq -r .passed)"
+expect "the failed commit asks for review on the upper branch" "$SF" "$(lst s2 | jq -r '.unreviewed | join(",")')"
+expect "the staff reviewer is required for it" true \
+  "$(lst s2 | jq -r '.required_roles | index("staff-reviewer") != null')"
+# A copy of a failed commit, answered by a later pass above it on its own
+# branch. Out of time, the copy is held rather than let through.
+q "$LT" checkout -b z1 main; q "$LT" cherry-pick "$(git -C "$LT" rev-parse p1)"
+echo z > "$LT/z"; q "$LT" add z; q "$LT" commit -m z
+verdicts "$(git -C "$LT" rev-parse z1)" pass security-reviewer staff-reviewer intent-reviewer
+expect "a later pass above a failed copy on its branch answers it" true "$(lst z1 | jq -r .passed)"
+expect "out of time, a failed copy covered by ancestry is held" false \
+  "$(git -C "$LT" checkout -q z1; REVIEW_GATE_DEADLINE=0 "$G" status "$LT" | jq -r .passed)"
+
 # A conflict resolved by hand in the middle of a reviewed branch: only the
 # commit whose patch changed asks for review.
 R="$T/conflict"

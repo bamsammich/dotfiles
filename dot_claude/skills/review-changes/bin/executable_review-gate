@@ -16,9 +16,9 @@ it is an ancestor of a passed commit, when any pass covered its exact patch
 (`git patch-id --verbatim`), in any order and at any position, or when a pass
 reviewed its patch on the same tree. A rebase, a cascade up a stack, a
 re-split, a reorder or a merged bottom branch then asks for review of new or
-changed patches only. A fix-required takes the failed commit back out of the
-cover of every pass recorded before it, until that reviewer passes again at
-or above the commit. A branch longer than MAX_COMMITS fails closed.
+changed patches only. A fix-required holds the failed commit, and any patch
+copy of it, unreviewed until a later pass from that reviewer answers it with
+the fix present on the same branch (held_by_findings). A branch longer than MAX_COMMITS fails closed.
 
 ~/.claude/review-gate-policy.json names the reviewers. A reviewer is an agent
 type, and the agent's report must open with the REPO, REVIEWED and VERDICT
@@ -288,20 +288,30 @@ def recorded_at(m, role):
     return None
 
 
+def answers_finding(seq, pid, above):
+    """Whether a pass's sequence vouches for a fix above a failed patch: pid
+    sits at some position in seq, and every patch the pass reviewed after it
+    is among above, the patches on this branch above the failed copy. A pass
+    whose sequence runs past what this branch carries, such as one whose fix
+    commit was dropped or one on a sibling branch, does not vouch for it."""
+    return any(p == pid and all(q in above for q in seq[i + 1:]) for i, p in enumerate(seq))
+
+
 def held_by_findings(repo, span, shas, pids, covered, seqs):
     """Covered commits that a fix-required still holds unreviewed.
 
     A fix-required from reviewer r, recorded at time t on commit F, holds F,
-    and any commit on the branch that carries F's patch, until a pass that
-    covers that commit holds a verdict from r recorded after t. A pass covers a
-    commit when the commit is the passed commit or one of its ancestors, or
-    when the pass's sequence holds the commit's patch. A pass recorded before
-    the finding does not answer it: a pass at the top of a stack stops covering
-    a lower commit whose round failed afterwards, and r must pass again at or
-    above it. A verdict with no readable time answers nothing, and a tie
-    answers nothing. Only reviewers the repository requires count. shas is
-    the branch's commits."""
-    branch = set(shas)
+    and any commit on this branch that carries F's patch, until some pass with
+    a pass from r recorded after t answers it. A pass answers it when F's patch
+    sits in the pass's sequence and every patch after it there is also on this
+    branch above the held copy (answers_finding), or when the pass is a commit
+    on this branch at or above the held copy. So a pass recorded before the
+    finding answers nothing, a pass at the top of a stack stops covering a
+    lower commit whose round failed afterwards, a fix that a replay dropped
+    stops answering, and a fix on a sibling branch answers nothing here. A
+    verdict with no readable time answers nothing, and a tie answers nothing.
+    Only reviewers the repository requires count. shas is the branch's
+    commits, newest first."""
     found, passes = [], []
     for sha, m in markers(repo):
         for r in required(repo):
@@ -314,12 +324,19 @@ def held_by_findings(repo, span, shas, pids, covered, seqs):
     check_deadline()
     if pids is None:
         pids = patch_ids(repo, span)
+    failed_pids = patch_ids(repo, ["--no-walk=unsorted", "--ignore-missing", *sorted({f for f, _, _ in found})])
+    on_branch = set(pids.values())
+    found = [(f, r, t) for f, r, t in found if f in covered or failed_pids.get(f) in on_branch]
+    if not found:
+        return set()
     if seqs is None:
         seqs = reviewed_sequences(repo)
-    seq_pids = {sha: {pid for _, pid in commits} for sha, commits in seqs}
+    seq_of = {sha: [pid for _, pid in commits] for sha, commits in seqs}
+    branch = set(shas)
+    order = {sha: i for i, sha in enumerate(shas)}  # a smaller index sits above
     out = set()
     for f, role, t in found:
-        fpid = own_patch_id(repo, f)
+        fpid = failed_pids.get(f)
         targets = {x for x in covered if x == f or (fpid and pids.get(x) == fpid)} - out
         if not targets:
             continue
@@ -327,38 +344,11 @@ def held_by_findings(repo, span, shas, pids, covered, seqs):
             [p for p, m in passes if verdict(m, role) == "pass" and (recorded_at(m, role) or t) > t]
         for x in targets:
             check_deadline()
-            if not any(pids.get(x) in seq_pids.get(p, ()) or p == x or
+            above = {pids[y] for y in shas if order[y] < order[x] and y in pids}
+            if not any((pids.get(x) and answers_finding(seq_of.get(p, []), pids[x], above)) or p == x or
                        (p in branch and git(repo, "merge-base", "--is-ancestor", x, p) is not None)
                        for p in later):
                 out.add(x)
-    return out
-
-
-def excuse_findings(repo, shas, pids, matched, below, seqs):
-    """Matched commits whose own patch drew a fix-required, minus those whose
-    fix is still above them. A pass that reviewed a failed commit together with
-    its fix covers the failed commit only while a later commit from that same
-    pass sits above it on the branch; pushed alone, it stands unreviewed."""
-    failed_shas = {sha for sha, _ in failed_markers(repo)}
-    failed_pids = {own_patch_id(repo, sha) for sha in failed_shas} - {None}
-    order = {sha: i for i, sha in enumerate(shas)}  # newest first: a smaller index sits above
-    covered = matched | below
-    out = set()
-    for x in matched:
-        px = pids.get(x)
-        if x not in failed_shas and px not in failed_pids:
-            continue
-        fixed = False
-        for _, commits in seqs:
-            pos = {pid: i for i, (_, pid) in enumerate(commits)}
-            if px not in pos:
-                continue
-            fixed = any(y in covered and order.get(y, -1) < order[x] and pids.get(y) in pos
-                        and pos[pids[y]] > pos[px] for y in shas)
-            if fixed:
-                break
-        if not fixed:
-            out.add(x)
     return out
 
 
@@ -610,17 +600,16 @@ def status(repo, head="HEAD"):
             covered_by_tree(repo, {s: p for s, p in pids.items() if s not in matched}, seqs, matched)
         except OutOfTime:
             timed_out.append("tree")
+    covered = (below | matched) & set(shas)
     try:
-        held = held_by_findings(repo, span, shas, pids, (below | matched) & set(shas), seqs)
+        held = held_by_findings(repo, span, shas, pids, covered, seqs)
     except OutOfTime:
-        # Unchecked, every covered commit that carries a fix-required of its
-        # own stays unreviewed.
-        held = {s for s, _ in failed_markers(repo)}
+        # Unchecked, a fix-required could sit on any covered commit or a patch
+        # copy of one, so none of them counts as covered.
+        held = covered
         timed_out.append("held")
     below -= held
     matched -= held
-    if matched:
-        matched -= excuse_findings(repo, shas, pids, matched, below, seqs)
     unreviewed = [s for s in shas if s not in below and s not in matched]
     try:
         findings = standing_findings(repo, unreviewed, pids)
@@ -644,7 +633,7 @@ def status(repo, head="HEAD"):
         # The commits no pass covers, newest first. A rebase keeps a commit's
         # patch, and any pass's patch counts wherever it sits, so only new or
         # changed patches land here, along with any commit whose fix-required
-        # came after every pass that covers it.
+        # no later pass answers with the fix on this branch.
         "unreviewed": unreviewed,
         # Who must review the unreviewed commits.
         "required_roles": round_roles(repo, unreviewed, findings),
