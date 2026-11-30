@@ -3,9 +3,9 @@
 
   Installing a plugin adds an `enabledPlugins` entry and a marketplace
   registration; auto mode writes its environment survey into `autoMode`. All
-  three are machine-specific — the reviewd marketplace here is an absolute path
-  to a local checkout, and the auto mode survey names a repository that exists
-  on this machine only. A source of truth in git cannot hold any of them.
+  three are machine-specific. A marketplace added from a local checkout is an
+  absolute path, and the auto mode survey names a repository that exists on
+  one machine only. A source of truth in git cannot hold any of them.
 
   So chezmoi owns the parts worth syncing (permissions, hooks) and reads the
   rest back off the machine it is applying to. Applying reproduces whatever
