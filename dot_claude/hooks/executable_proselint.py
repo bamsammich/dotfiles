@@ -22,7 +22,7 @@ in every score band, so no correlation with the reader's scores could ever exist
 and agent output ran at 15 to 21 percent. Rating data only surfaces what varies
 between humans. A tell no human produces is invisible to it.
 
-The verdict covers the regexes, not the rules. Twenty-five rule lines have no
+The verdict covers the regexes, not the rules. The other rule lines have no
 check here at all (one parse, news at the end, the SHAPE and CLAIMS sections).
 CLEAN means the regexes passed. The reread holds the rest.
 
@@ -468,7 +468,7 @@ def render(label: str, r: dict, quiet: bool = False) -> str:
 
     verdict = "CLEAN" if r["clean"] else "DEFECTS"
     extra = "" if r["pass"] else "   (advisory findings above)"
-    out.append(f"\n{verdict}{extra}   (regexes only; 25 rule lines have no check)")
+    out.append(f"\n{verdict}{extra}   (regexes only; other rule lines have no check)")
     return "\n".join(out)
 
 
