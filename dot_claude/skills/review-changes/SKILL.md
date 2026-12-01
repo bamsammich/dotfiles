@@ -24,6 +24,8 @@ The reviews exist so that nobody knowingly merges insecure, poor-quality or wron
 
    When `intent-reviewer` is in `required_roles`, also write the **intent file** in the scratchpad: the user's own messages that asked for the work, any issue description, cited design sections and review comments from the user, each copied verbatim with its source named. Work requested only in chat still has an intent file: the user's messages. Add nothing of your own; the intent reviewer exists to read the work's intent without your framing.
 
+   One exception: when a user message approves something you wrote (a draft, a plan, a list of options with one picked), copy that text into the file verbatim, under a heading that marks it as your text and quotes the user message that approved it. The user's approval of it is part of the intent, and without the approved text a choice the user made reads as one they never saw. Add no other text of your own.
+
 4. **Launch the reviewers `required_roles` names, other than `intent-reviewer`, in one message.** One `Agent` call per entry, with `subagent_type` set to that entry and `run_in_background: false`, all in the same response so they run in parallel. Give each the same prompt:
 
    ```
