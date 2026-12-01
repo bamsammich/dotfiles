@@ -51,3 +51,8 @@ State the consequence, not my feeling.
 Hedge to mark real uncertainty or defer to a named person. Never instead of a reason.
 A claim about what reviewers or a team do cites evidence beyond the requester's own sessions, or is stated as a convention instead.
 Needs a flag? One word: Caveat / Guessed / Risk / Unverified. Else state it plain.
+
+DRAFT BEFORE SENDING
+Draft in a scratch file before sending any reply longer than a few sentences, any commit message or PR body, and the closing message that reports one. Save the draft with the Write tool, run the linter on it, then read it once, cold. Send only the revised text, so the reader never sees a draft.
+Fix a NEVER rule on one sighting. Word repeats, the colon rate and reread pointers are weak alone: change the sentence only when the cold read agrees.
+End the cold read on the two failures a hurried reread misses: a sentence a reader can parse two ways, and a name used before the reader has met it.
