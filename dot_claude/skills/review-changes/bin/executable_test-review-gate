@@ -848,11 +848,16 @@ RG="$(dirname "$0")/review-git"; [ -x "$RG" ] || RG="$(dirname "$0")/executable_
 if "$RG" "$W" log --oneline -1 >/dev/null 2>&1 && "$RG" "$W" log --oneline main..reviewed >/dev/null 2>&1; then echo "ok    review-git runs log and a range"
 else echo "FAIL  review-git could not run log"; fails=$((fails+1)); fi
 for args in "push" "config core.pager x" "diff /etc/hosts /etc/shells" "diff HEAD -- ../../etc/hosts" "show HEAD:../x" "diff --output=$T/out" "diff --ext-diff" \
-    "log --textconv" "diff --no-index /etc/hosts /etc/hosts" "show --git-dir=$T/origin/.git HEAD" "diff --outp=$T/out"; do
+    "log --textconv" "diff --no-index /etc/hosts /etc/hosts" "show --git-dir=$T/origin/.git HEAD" "diff --outp=out" "diff -O/etc/hosts"; do
   # shellcheck disable=SC2086
   if "$RG" "$W" $args >/dev/null 2>&1; then echo "FAIL  review-git allowed: $args"; fails=$((fails+1))
   else echo "ok    review-git refused: $args"; fi
 done
-[ ! -e "$T/out" ] || { echo "FAIL  review-git wrote --output"; fails=$((fails+1)); }
+mkdir -p "$T/plain"; echo a > "$T/plain/x"; echo b > "$T/plain/y"
+if "$RG" "$T/plain" diff x y >/dev/null 2>&1; then echo "FAIL  review-git ran diff outside a repository"; fails=$((fails+1))
+else echo "ok    review-git refuses a directory that is not a repository"; fi
+if "$RG" "$W/.git" log -1 >/dev/null 2>&1; then echo "FAIL  review-git ran below the top of a repository"; fails=$((fails+1))
+else echo "ok    review-git refuses a path that is not the repository top"; fi
+[ ! -e "$W/out" ] && [ ! -e "$T/out" ] || { echo "FAIL  review-git wrote --output"; fails=$((fails+1)); }
 
 echo; [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

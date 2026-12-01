@@ -7,7 +7,8 @@ Runs `git -C <repo> <subcommand> --no-ext-diff --no-textconv [args...]` with
 no pager and fsmonitor off, so a reviewer reads a repository outside its
 working directories in one call. Refuses any other subcommand, any argument
 that writes a file, runs a program, or points git at another repository or
-config, and any absolute path or `..` component. `git diff` given a path
+config, and any absolute path or `..` component. <repo> must be the top of a
+repository or worktree. `git diff` given a path
 outside the repository compares files on disk, so a path argument could
 otherwise print any file the user can read. Arguments go to git as a list,
 never through a shell.
@@ -27,7 +28,12 @@ REFUSED = (
 def refused(arg):
     if any(arg == r or arg.startswith(r + "=") for r in REFUSED):
         return True
-    path = arg.split("=", 1)[1] if arg.startswith("-") and "=" in arg else arg
+    if arg.startswith("--"):
+        path = arg.split("=", 1)[1] if "=" in arg else ""
+    elif arg.startswith("-"):
+        path = arg[2:]
+    else:
+        path = arg
     return path.startswith("/") or ".." in path.split("/")
 
 
@@ -43,11 +49,16 @@ def main(argv):
     if bad:
         print(f"review-git: refused argument {bad[0]!r}", file=sys.stderr)
         return 2
-    if not os.path.isdir(repo):
-        print(f"review-git: {repo!r} is not a directory", file=sys.stderr)
-        return 2
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    cmd = ["git", "--no-pager", "-c", "core.fsmonitor=false", "-C", repo,
+    # Outside a repository `git diff` compares files on disk, so the call runs
+    # only at the top of a repository or worktree.
+    top = subprocess.run(["git", "-C", repo, "rev-parse", "--show-toplevel"], env=env,
+                         capture_output=True, text=True) if os.path.isdir(repo) else None
+    toplevel = top.stdout.strip() if top and top.returncode == 0 else ""
+    if not toplevel or os.path.realpath(toplevel) != os.path.realpath(repo):
+        print(f"review-git: {repo!r} is not the top of a git repository", file=sys.stderr)
+        return 2
+    cmd = ["git", "--no-pager", "-c", "core.fsmonitor=false", "-C", toplevel,
            sub, "--no-ext-diff", "--no-textconv", *args]
     return subprocess.run(cmd, env=env).returncode
 
