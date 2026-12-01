@@ -144,7 +144,7 @@ H="$(git -C "$W" rev-parse unreviewed)"
 # (exit 0), and nothing is recorded either way.
 codes=""
 for _ in 1 2 3; do
-  printf 'REPO: %s\nREVIEWED: %s\nVERDICT: pass | fix-required\n' "$W" "$H" |
+  printf 'REPO: %s\nREVIEWED: %s\nVERDICT: pass | fix-required | no-access\n' "$W" "$H" |
     jq -Rs '{agent_type:"security-reviewer", agent_id:"template-test", last_assistant_message:., stop_hook_active:true}' |
     "$G" record 2>/dev/null
   codes="$codes$?"
@@ -832,5 +832,27 @@ if [ -f "$SHIPPED" ]; then
   if [ "$got" = '["security-reviewer"]' ]; then echo "ok    shipped policy skips staff for dotfiles"; else echo "FAIL  shipped policy gave $got"; fails=$((fails+1)); fi
   q "$W" remote set-url origin "$T/origin"
 fi
+
+# record: no-access records nothing, so no finding stands on the commit.
+NA="$(git -C "$W" rev-parse unreviewed)"
+printf 'REPO: %s\nREVIEWED: %s\nVERDICT: no-access\n' "$W" "$NA" |
+  jq -Rs '{agent_type:"staff-reviewer", agent_id:"no-access-test", last_assistant_message:.}' |
+  "$G" record 2>/dev/null
+rc=$?
+if [ "$rc" -eq 0 ] && ! jq -e '.["staff-reviewer"]' "$(git -C "$W" rev-parse --path-format=absolute --git-common-dir)/review-gate/$NA.json" >/dev/null 2>&1; then
+  echo "ok    a no-access verdict records nothing"
+else echo "FAIL  a no-access verdict was recorded or refused (exit $rc)"; fails=$((fails+1)); fi
+
+# review-git runs show, log and diff, and refuses what writes or runs a program.
+RG="$(dirname "$0")/review-git"; [ -x "$RG" ] || RG="$(dirname "$0")/executable_review-git"
+if "$RG" "$W" log --oneline -1 >/dev/null 2>&1 && "$RG" "$W" log --oneline main..reviewed >/dev/null 2>&1; then echo "ok    review-git runs log and a range"
+else echo "FAIL  review-git could not run log"; fails=$((fails+1)); fi
+for args in "push" "config core.pager x" "diff /etc/hosts /etc/shells" "diff HEAD -- ../../etc/hosts" "show HEAD:../x" "diff --output=$T/out" "diff --ext-diff" \
+    "log --textconv" "diff --no-index /etc/hosts /etc/hosts" "show --git-dir=$T/origin/.git HEAD" "diff --outp=$T/out"; do
+  # shellcheck disable=SC2086
+  if "$RG" "$W" $args >/dev/null 2>&1; then echo "FAIL  review-git allowed: $args"; fails=$((fails+1))
+  else echo "ok    review-git refused: $args"; fi
+done
+[ ! -e "$T/out" ] || { echo "FAIL  review-git wrote --output"; fails=$((fails+1)); }
 
 echo; [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Read-only git for the reviewer agents.
+
+    review-git <repo> <show|log|diff> [args...]
+
+Runs `git -C <repo> <subcommand> --no-ext-diff --no-textconv [args...]` with
+no pager and fsmonitor off, so a reviewer reads a repository outside its
+working directories in one call. Refuses any other subcommand, any argument
+that writes a file, runs a program, or points git at another repository or
+config, and any absolute path or `..` component. `git diff` given a path
+outside the repository compares files on disk, so a path argument could
+otherwise print any file the user can read. Arguments go to git as a list,
+never through a shell.
+"""
+import os
+import subprocess
+import sys
+
+SUBCOMMANDS = {"show", "log", "diff"}
+# Matched as the whole argument or as its prefix before "=" or a value.
+REFUSED = (
+    "--config-env", "--output", "--ext-diff", "--textconv", "--exec", "--git-dir",
+    "--work-tree", "--namespace", "--no-index", "--open-files-in-pager", "--exec-path",
+)
+
+
+def refused(arg):
+    if any(arg == r or arg.startswith(r + "=") for r in REFUSED):
+        return True
+    path = arg.split("=", 1)[1] if arg.startswith("-") and "=" in arg else arg
+    return path.startswith("/") or ".." in path.split("/")
+
+
+def main(argv):
+    if len(argv) < 2:
+        print("usage: review-git <repo> <show|log|diff> [args...]", file=sys.stderr)
+        return 2
+    repo, sub, args = argv[0], argv[1], argv[2:]
+    if sub not in SUBCOMMANDS:
+        print(f"review-git: {sub!r} is not one of show, log or diff", file=sys.stderr)
+        return 2
+    bad = [a for a in args if refused(a)]
+    if bad:
+        print(f"review-git: refused argument {bad[0]!r}", file=sys.stderr)
+        return 2
+    if not os.path.isdir(repo):
+        print(f"review-git: {repo!r} is not a directory", file=sys.stderr)
+        return 2
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    cmd = ["git", "--no-pager", "-c", "core.fsmonitor=false", "-C", repo,
+           sub, "--no-ext-diff", "--no-textconv", *args]
+    return subprocess.run(cmd, env=env).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

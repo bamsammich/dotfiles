@@ -768,7 +768,7 @@ def parse(text):
     def field(name):
         m = re.search(rf"^\s*`*{name}:\s*`*([^`\n]+?)`*\s*$", text, re.M)
         return m.group(1) if m else None
-    m = re.search(r"^\s*`*VERDICT:\s*(pass|fix-required)\s*`*\s*$", text, re.M)
+    m = re.search(r"^\s*`*VERDICT:\s*(pass|fix-required|no-access)\s*`*\s*$", text, re.M)
     if not m:
         return None
     verdict = m.group(1)
@@ -834,7 +834,15 @@ def record(payload):
     problem = None
     if not found:
         problem = ("no REPO, REVIEWED and VERDICT header lines in the report, or VERDICT is not "
-                   "exactly pass or fix-required")
+                   "exactly pass, fix-required or no-access")
+    elif found["verdict"] == "no-access":
+        # The reviewer could not read the commits, so it judged nothing. A
+        # marker would turn that into a standing finding only a new commit
+        # clears; recording nothing leaves the round to be run again.
+        log(role, payload, f"recorded nothing: no-access for {found['sha']} in {found['repo']}")
+        print(f"review-gate recorded nothing: {role} could not read the commits. Fix its access "
+              "and run the round again.", file=sys.stderr)
+        return 0
     else:
         repo = toplevel(found["repo"]) or toplevel(payload.get("cwd"))
         sha = repo and found["sha"] and git(repo, "rev-parse", "--verify", "-q", found["sha"] + "^{commit}")
