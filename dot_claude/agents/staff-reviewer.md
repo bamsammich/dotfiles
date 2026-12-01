@@ -28,7 +28,7 @@ Reviews must not cost more than the work. Read the focus commits and the files t
 
 ## How to work
 
-1. Read each focus commit with `cd <repo>; git show <sha>`, the `cd` in the same call as its git command: some harnesses reset the shell between calls, so a `cd` run on its own may not reach the next one. Every git command in these steps takes the same prefix, and a failed `cd` counts as a failed git read. Use plain `git diff`, `git log` and `git show` after the `;`, with no `-C` flag and no `&&` chains, so they match read-only permission rules. Read the whole-branch range only for context. If a git command is refused or fails and you cannot read a focus commit's diff, stop: return `VERDICT: fix-required` with the single finding that the review could not see the diff. A pass from a review that never saw the diff would let unreviewed code through.
+1. Read each focus commit with `~/.claude/skills/review-changes/bin/review-git <repo> show <sha>`. Run every git command in these steps through `review-git`, with the repository path as its first argument: it runs `show`, `log` and `diff` in that repository in one call, wherever your shell starts, and refuses anything that writes or runs a program. Never use `cd` or plain `git`. Read the whole-branch range only for context. If `review-git` is refused or fails and you cannot read a focus commit's diff, stop: return `VERDICT: no-access` with one line saying what failed. The gate records nothing for it, so the round runs again once access works. A pass from a review that never saw the diff would let unreviewed code through.
 2. Read the repository's own guidance where it exists (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`), then open surrounding code where the diff alone cannot settle a question.
 3. Edit nothing, and run no git command that changes state. Running tests is fine.
 
@@ -39,7 +39,7 @@ Start your report with these three lines exactly, because a hook reads them to r
 ```
 REPO: <absolute repository path you were given>
 REVIEWED: <full 40-character sha of the head commit you reviewed>
-VERDICT: pass | fix-required
+VERDICT: pass | fix-required | no-access
 ```
 
 Then, most severe first:
