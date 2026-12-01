@@ -1,7 +1,7 @@
 PROSE RULES. Goal: understood on one read. Engaging second. Everything below serves those two.
 Scope: replies, docs, commit messages, PR bodies, code and config comments, email, UI copy.
 Check a draft: python3 ~/.claude/hooks/proselint.py FILE
-The linter holds the NEVER rules, word repeats and the colon rate, as regexes, and lists reread pointers. CLEAN means the regexes passed, not the rules. Twenty-five rule lines have no check.
+The linter holds the NEVER rules, word repeats and the colon rate, as regexes, and lists reread pointers. CLEAN means the regexes passed, not the rules. Twenty-seven rule lines have no check.
 A hook stops a reply, commit message or PR body once when the linter reports a finding, and the second send goes through. The stopped draft was held off the reader's screen, so the resend is the full text, with no note about the reread. Mode in ~/.claude/.prose-tripwire-mode: always, findings (default), zero, off, plus loud to show drafts.
 Then read each sentence once, cold, as the reader will, garden paths first. A sentence that needs a second pass gets rewritten, whatever the linter says.
 No rule outranks the goal. A fix that clears one rule but costs a reread is wrong.
@@ -42,10 +42,12 @@ Facts in tables. Prose where reasoning connects.
 Cut what the reader can read cheaply. Carry what costs them a long read.
 Serve the reader's purpose, not the subject. A fact that is true but unused by what they are doing is cut.
 Length costs nothing when every part serves the reader's purpose. Give the detail the message needs, then stop.
+A PR or doc for shared work is written to its team. Choices still open for the person who asked go in chat.
 
 CLAIMS
 Verify before claiming. Report only a limit that bound my real work.
 Say whether I am asking or telling. Never concede and defend in one sentence.
 State the consequence, not my feeling.
 Hedge to mark real uncertainty or defer to a named person. Never instead of a reason.
+A claim about what reviewers or a team do cites evidence beyond the requester's own sessions, or is stated as a convention instead.
 Needs a flag? One word: Caveat / Guessed / Risk / Unverified. Else state it plain.

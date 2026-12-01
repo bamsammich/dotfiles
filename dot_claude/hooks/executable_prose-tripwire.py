@@ -63,7 +63,7 @@ For every sentence that breaks a rule, note the sentence, the rule and the
 rewrite, then send the final text in full, changed or not, with no preamble
 about the reread. The draft was held off the reader's screen, so the resend
 is the only copy they see. The linter's findings are below; they cover the
-regexes only, and twenty-five rule lines have no check."""
+regexes only, and twenty-seven rule lines have no check."""
 
 PROSE_MIN_SENTENCES = 2
 MODES = ("always", "findings", "zero", "off")
