@@ -1,8 +1,20 @@
 {{- $email := promptStringOnce . "email" "What is your email address" -}}
 {{- $profileChoices := list "personal" "work" -}}
-{{- $profile := promptChoiceOnce . "profiles" "Which profile should be used for this machine" $profileChoices -}}
-{{- $opAccountId := promptStringOnce . "opAccountId" "Which 1Password account ID should be used for dotfiles" }}
+{{- $profile := promptChoiceOnce . "profile" "Which profile should be used for this machine" $profileChoices -}}
+{{- $opAccountId := promptStringOnce . "onepassword.account" "Which 1Password account ID should be used for dotfiles" }}
 {{- $omarchy := not (not (stat (joinPath .chezmoi.homeDir ".local/share/omarchy"))) }}
+{{- /* key.txt is always listed because run_onchange_before_decrypt-private-key.sh writes it on a new machine. key-pq.txt is listed only where it has been copied in. */ -}}
+{{- $identities := list "~/.config/chezmoi/key.txt" -}}
+{{- if stat (joinPath .chezmoi.homeDir ".config/chezmoi/key-pq.txt") -}}
+{{-   $identities = append $identities "~/.config/chezmoi/key-pq.txt" -}}
+{{- end -}}
+{{- /* Per-machine data (package lists, shell snippets) is kept from the existing config, so `chezmoi init` never resets it. */ -}}
+{{- $emptyPackages := dict "packages" (list) }}
+sourceDir: {{ .chezmoi.sourceDir | quote }}
+encryption: age
+age:
+  recipient: "age1pq1qs64l3fctv8h23g3hqnymu4x4zvpxpphcmzl9nsxu8xq4ycp6naknyvp8arryk3ugyghmg4y46mc08wzer3vx5ftkfh7wwesakn9fj6qrxavwffxey58d8z4w7n92j0zkrycnwknqa47qsz9zsumfj0yttw0z9qu8yf2hwzwlsuphq0zyghkn96wlf3ywgfe3vwze4w9hdrwhgpecfjzp328fzdml65p3fkgrvm8ujcnykvqq4a45a7p2hjzjurlqwqlws2ny93u590kjuhtwdvey7a9mj6rnlvu08z4khj7w3tqxzsnc9u4rs6mnwy5j5hr5awmuvtwg6sfg5795jqzxkmq0s23wdyq5xdk6aqhyleyfqtle8ssjmqx0wgugf966adt8zhfvvpz6y8xzzga434yeqemr6dt3sal7q0s59vvksc8yv2nkqr7jppyadtd37yx0g3nkdqt0nr50p8qpjlj6dce6kzsmazjz83nzmw8z4wr994l9hn8efhuvsjvw0ch8zwtqy72vjmhxnav4hej3vvux55mp4akgl36w5smjw5855g39g8vn6c7nhcut26rh55n9wk9xcjxq2p720asvjavscpx5dx87pv6dg3wvv9sgs7z8faldghg0ykgtqc57hakr38s82qx57me54n499d8hgyphkdr5mxv8zhandvtwy2vgajjlq9ywfvty2lvm225ravme8n3vmss9hw5sqj3vkxdh65uyufvwthj8nz04whzz3cl8453yc3gxutetgy0pq9mk74ufyzu48r4yat4k2tzdn7ufqccfaw8gnqq5r984trf89jmldzzxzsvzzdyvqsjzfjfcpqu9duq64gm9xy5fy08qgnght4e2ly02mr7tee56h6jt624gqq0m9tdvzeekpkxfx4fsg2w0jqx57x3zs448lp9kvgccm7dkx7ejpq5lcz83d9zh4069me0fwr3e3cj6jz2xcuvav9kq0sgxlu5fnxl82yhg0squww8r63yttfw542h3zfp95339kx2rqr5sy057ysxxv20msw80un5ef27j4dh69kcxsydfz4uapxkp9py42u8svtdg0rkq828vxd30ellvqde8yvuc3uc3yfyvn4scywyqqhp2fynpqdcqjy67w2szdcfyqjwus2gec2fn4p4wednvkdmztu95vmafzy50tjsg5mrdgcvze4y3ftyggmx6cmjpcvftlclpx04keykhsyrpnnxvared4gdyvjjjtq6ddr03a55rawc02c45pd44g5x293l5gqn4sugnn9yqwkafg38r9dc42xr8e48r8upc53mjwsvqm9fwg9uysu3cftsqlce0vhqd3z79rkt6wvnpztzr0zcga0kqav27eyz0eg8h3685h2faqj3wazglhvevqlmge9rv5fqr3exccdplhf3yj38d8zkjmtc5dc69zapx03f2nak3rdqsev96wj39yp5axrfkkh3q23pdpu2z2y4ju2hkscpwxrgf7kdxp7v4f8nvuq0sfznfhx3kpakfpcueytpzuj3j7cxyrqep92xzurhgdyhtyvnt8c802ty3xvqz0zlwj2pqqqwv6mr23ms9s48sg7rewxs24a66rpy5eny4ssxgqwj837wdzxd00zrndgcwhxzh2kh53jgy9clcgfmjtcpf4rzqgs6n323zxa28quvgaacjwu9d8cwvcyetjv6m0zrqvrghfxn2accrpu9kyf830w9m4n638rh2v8p2kh55sts5ek835g2vzrrr3dpv5adnsuqwc9xe9yp3s89gl7w7vuthka44dgkkjuec0t925rjhya8lnq2w7z0yfmk50xdpenvhcnvgfu05rphpvuxz294t657wl97a2qnd659430l3zmh3av975qcgl0cgxlvac0xlukgnzrwr7rq4kr39up883eu"
+  identities: {{ $identities | toJson }}
 template:
   options:
   - "missingkey=invalid"
@@ -13,20 +25,21 @@ hooks:
   read-source-state:
     pre:
       command: "{{ .chezmoi.sourceDir }}/.install-password-manager.sh"
+{{- if $opAccountId }}
+# With several 1Password accounts signed in, `op` cannot pick one and every
+# onepasswordRead call fails. OP_ACCOUNT names the account to use.
+env:
+  OP_ACCOUNT: {{ $opAccountId | quote }}
+{{- end }}
 data:
   email: {{ $email | quote }}
   profile: {{ $profile | quote }}
-  zshrc_snippet: ""
-  homebrew:
-    brews: []
-    casks: []
-    taps: []
-    mas: []
-  pacman:
-    packages: []
-  aur:
-    packages: []
-  bashrc_snippet: ""
+  zshrc_snippet: {{ get . "zshrc_snippet" | default "" | toJson }}
+  bashrc_snippet: {{ get . "bashrc_snippet" | default "" | toJson }}
+  gitconfig_snippet: {{ get . "gitconfig_snippet" | default "" | toJson }}
+  homebrew: {{ get . "homebrew" | default (dict "brews" (list) "casks" (list) "taps" (list) "mas" (list)) | toJson }}
+  pacman: {{ get . "pacman" | default $emptyPackages | toJson }}
+  aur: {{ get . "aur" | default $emptyPackages | toJson }}
   omarchy: {{ $omarchy }}
   onepassword:
     account: {{ $opAccountId | quote }}
