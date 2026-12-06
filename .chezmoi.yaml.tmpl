@@ -3,11 +3,10 @@
 {{- $profile := promptChoiceOnce . "profile" "Which profile should be used for this machine" $profileChoices -}}
 {{- $opAccountId := promptStringOnce . "onepassword.account" "Which 1Password account ID should be used for dotfiles" }}
 {{- $omarchy := not (not (stat (joinPath .chezmoi.homeDir ".local/share/omarchy"))) }}
-{{- /* Identity files that exist on this machine. key-pq.txt is listed only where it has been copied in. */ -}}
-{{- $identities := list -}}
-{{- range list "key.txt" "key-pq.txt" -}}
-{{-   $path := joinPath $.chezmoi.homeDir ".config/chezmoi" . -}}
-{{-   if stat $path -}}{{- $identities = append $identities (printf "~/.config/chezmoi/%s" .) -}}{{- end -}}
+{{- /* key.txt is always listed because run_onchange_before_decrypt-private-key.sh writes it on a new machine. key-pq.txt is listed only where it has been copied in. */ -}}
+{{- $identities := list "~/.config/chezmoi/key.txt" -}}
+{{- if stat (joinPath .chezmoi.homeDir ".config/chezmoi/key-pq.txt") -}}
+{{-   $identities = append $identities "~/.config/chezmoi/key-pq.txt" -}}
 {{- end -}}
 {{- /* Per-machine data (package lists, shell snippets) is kept from the existing config, so `chezmoi init` never resets it. */ -}}
 {{- $emptyPackages := dict "packages" (list) }}
