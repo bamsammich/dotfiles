@@ -5,7 +5,7 @@ description: Run independent design proposals through a completeness gate, can't
 
 # Differential design
 
-Several independent proposers each design a solution to the user's problem from a different angle. As the arbiter, you then work through four steps:
+Several independent proposers each design a solution to the user's problem from a different angle. As the arbiter, you then work through four steps.
 
 1. Disqualify every proposal that leaves an in-scope requirement unaddressed.
 2. Eliminate every proposal that carries an unmitigated catastrophic risk.
@@ -14,16 +14,16 @@ Several independent proposers each design a solution to the user's problem from 
 
 A fresh verifier then confirms that every design-level "How?" is answered and that no two parts of the design contradict each other. The user gets the design.
 
-No design history is kept between runs: no past decisions, proposals or judgments.
+Runs keep no design history, so no past decisions, proposals or judgments carry over.
 
 Generic domain knowledge does persist. Facts about technologies, with public sources, go into the corpus, which is a directory of markdown files by default. Later runs on any project start with those facts instead of researching them again. Facts about the user's own systems are read fresh from the code every run, and are never stored.
 
-A documentation-search server, such as a docsearch MCP server, is read when one is reachable. When the user names such a server as the corpus, the run also writes new facts into it instead of the directory. The skill never depends on one.
+The run also reads any documentation-search server it can reach, such as a docsearch server. When the user names such a server as the corpus, the run writes new facts there instead of the directory. The skill never depends on a server.
 
 ## Ground rules
 
 - **Completeness is a gate; simplicity is only a tiebreak.** A design that is simple because it skips an in-scope requirement fails. It does not win.
-- **Not-addressed words.** These count as "not addressed" anywhere they stand in for a mechanism:
+- **Not-addressed words.** The following count as "not addressed" anywhere they stand in for a mechanism:
   - "later", "TODO", "TBD", "as needed", "appropriately", "suitable"
   - "handle" with no mechanism named
   - a passive sentence with no actor
@@ -32,20 +32,20 @@ A documentation-search server, such as a docsearch MCP server, is read when one 
   - The verifier never sees the proposals.
   - Every subagent prompt states its allowed inputs, and the subagent gets nothing else.
 - **Allowed sources.**
-  - The sources are: the repo, the corpus directory, documentation-search tools (for example a docsearch server), and web search.
+  - Use only the repo, corpus directory, documentation-search tools (for example a docsearch server) and web search.
   - Never use email, chat, cloud drives, note apps, calendars, finance, company wikis or ticketing tools.
-- **No internal identifiers leave the session.** Unless the user says the project is public, every query sent to a service outside this session uses only generic technology terms. That covers web search and any corpus not on the user's own machine, and it applies to ideas with no code too. Never include internal names, hostnames, paths or code.
+- **No internal identifiers leave the session.** Unless the user says the project is public, every query sent to a service outside this session uses only generic technology terms. Web search and any corpus not on the user's own machine count as outside services. The same limit applies when the idea has no code. Never include internal names, hostnames, paths or code.
 - **No secret values.** Never copy a secret value (credential, token or key) into the evidence or any prompt. Say only where it lives.
-- **Only generic facts go in the corpus.** These rules hold for the corpus directory and for a named corpus server alike.
+- **Only generic facts go in the corpus.** Each rule applies to both kinds of corpus, a directory or a server the user named.
   - Only you write to the corpus.
   - Every line must be a fact about a public technology, with a public URL as its source.
   - Never write anything about the user's own code, systems, employer or project, and never write judgments.
-- **Working notes stay internal.** Step results and scores are your working notes. Apart from the Checkpoint and the questions the steps allow, only what Deliver lists reaches the user.
-- **No subagent tool.** Run each subagent role yourself:
+- **Working notes stay internal.** Step results and scores are your working notes. The user sees only the Checkpoint, any question a step allows, and what Deliver lists.
+- **No subagent tool.** If the session cannot launch subagents, play every role yourself:
   - write each proposal in full before starting the next;
   - verify last, working only from the verifier's listed inputs.
 
-  The best status a design can reach this way is **complete (single-context)**. That status means the proposals were not independent and the verification was not fresh. Say so in the reply.
+  The best status a design can reach this way is **complete (single-context)**. That status means that the proposals were not independent and that the verification was not fresh. Say so in the reply.
 
 ## Phase 1: Frame
 
@@ -53,12 +53,7 @@ A documentation-search server, such as a docsearch MCP server, is read when one 
 
 Number the requirements `R1..Rn`. Each one is a single testable statement, tagged **in scope**, or **out of scope** with a one-line reason.
 
-Draw them from:
-
-- what the user said;
-- the default checklist below, keeping only the items that apply.
-
-Mark items taken from the checklist with `(checklist)`. The checklist:
+Draw them from what the user said. Then add each item of the default checklist that applies, marked `(checklist)`:
 
 - access and security
 - data integrity and migration
@@ -73,18 +68,18 @@ Phase 2 may add requirements the evidence implies.
 
 ### 2. Can't-miss list
 
-Mark each item **triggered**, or **N/A** with a reason:
+Mark each item **triggered**, or **N/A** with a reason.
 
 - data loss or corruption
 - security or privacy exposure
 - irreversible step
-- blast radius beyond the change
+- impact beyond the changed parts
 - cost runaway
 - silent wrong results
 
 ### 3. Tier
 
-The tier is the highest one any signal below reaches. Any triggered can't-miss item forces at least M.
+The tier is the highest that any signal in the table reaches. Any triggered can't-miss item forces at least M.
 
 | Signal | S | M | L |
 |---|---|---|---|
@@ -96,18 +91,18 @@ The tier is the highest one any signal below reaches. Any triggered can't-miss i
 
 ### Sources
 
-Gather the facts the requirements depend on. Work through these sources in order, skipping any that are unavailable:
+Gather the facts the requirements depend on. Work through these sources in order, skipping any that are unavailable.
 
-1. **The corpus** (below): the named corpus server if there is one, or else the corpus directory.
-2. **Other documentation-search servers.** Query any other such server the session can reach, for the domains the problem touches. These are read-only, and their facts use `src: <server>: <document §section>`. Having none is normal. Never stop or ask because one is missing.
+1. **The corpus** (see The corpus): the named server if there is one, or else the directory.
+2. **Other documentation-search servers.** Query any other such server the session can reach, for the domains the problem touches. Only read from these servers. Their facts use `src: <server>: <document §section>`. Having none is normal. Never stop or ask because one is missing.
 3. **The repo**, if there is one. Read it for facts about this system.
-   - If the reading would exceed about 20 files, delegate it to up to 2 scout subagents (model `sonnet`), one per area, using the research template below.
+   - If the reading would exceed about 20 files, delegate it to up to 2 scout subagents (model `sonnet`), one per area, using the Research template.
 4. **The user.** Record what they said, including their intended stack.
 5. **Web search.** Use it for whatever remains.
 
 ### The corpus
 
-**Standing instructions.** The user may set the corpus in the request or in standing instructions, such as a CLAUDE.md file or memory. Either way, they can name a corpus folder or a corpus server. The request wins over standing instructions.
+**Standing instructions.** The user may set the corpus in the request or in standing instructions, such as a `CLAUDE.md` file or memory. Either way, they can name a folder or a server as the corpus. The request wins over standing instructions.
 
 **Which corpus.**
 
@@ -115,7 +110,7 @@ Gather the facts the requirements depend on. Work through these sources in order
 - **Named but unreachable.** Say so in Deliver, and use the corpus directory for this run.
 - **Otherwise.** Use the corpus directory.
 
-The line format, reading rules and writing rules are shared. Only storage and search differ between the two.
+The line format and the reading and writing rules are shared. Only storage and search differ between the two.
 
 **Line format.** Each line holds one fact, as date | version or `-` | kind tags | one-sentence fact | public URL:
 
@@ -135,7 +130,7 @@ The line format, reading rules and writing rules are shared. Only storage and se
 
 **What gets written.** You are the only writer, and you write once, just before Deliver.
 
-- **Qualifies:** only generic packet entries that are `observed` and whose public URL you opened and confirmed this run. An `observed` entry read from the corpus qualifies only after a re-check. That covers your own research, and facts from scouts, research subagents or proposers once you confirm them.
+- **Qualifies:** only generic packet entries that are `observed` and whose public URL you opened and confirmed this run. An `observed` entry read from the corpus qualifies only after a re-check. Your own research qualifies, and so do facts from scouts, research subagents or proposers once you confirm them.
 - **Never written:** `inferred`, `unverified`, `user-stated` or unconfirmed entries, and corpus lines this run did not re-check.
 - **Retractions:** if this run proved a corpus fact wrong, write a `RETRACTED` line for it, with the same tags.
 - **Re-checks:** an `unverified` corpus fact that this run re-checked against its URL becomes `observed` and gets a new dated line.
@@ -144,19 +139,19 @@ The line format, reading rules and writing rules are shared. Only storage and se
 
 ### Corpus directory
 
-**Location.** Work out which kind of session this is:
+**Location.** Work out which kind of session this is.
 
 - **Local:** the session's own filesystem is the user's computer, as in Claude Code or the desktop app running locally.
 - **Cloud:** anything else.
 
-Then build the candidate list, in this order:
+Then build the candidate list, in this order.
 
 1. A folder the user named for the corpus. A folder they named only for saving the design does not count.
 2. On a local session: `~/.claude/design/corpus/`.
 3. On a cloud session, `<connected folder>/design/corpus/`. Unless the user named the folder for the corpus, ask once before creating a corpus there, and when several folders are connected, ask which one. If no person is present, skip this candidate.
 4. `~/.claude/design/corpus/` in the cloud workspace. This location is temporary.
 
-Pick a location:
+Pick the location by these rules.
 
 1. Use the first candidate that already contains a corpus: a directory holding a `*.md` file whose first line is the domain header line.
 2. If none does, use the first candidate that applies.
@@ -177,14 +172,14 @@ Create the directory if it is missing. If the chosen location is temporary:
 
 **Writing.**
 
-- **How:** append only, with one quoted heredoc per file: `cat >> <file> <<'CORPUS_EOF'`. The quotes stop the shell from expanding `$(...)` or backticks in fact text. Pick a delimiter that appears in none of the lines.
-- **No shell append:** if no shell append is available, write nothing. Never write a whole file over a corpus file. List the lines in Deliver, so the user can add them.
+- **How.** Append only, with one quoted heredoc per file: `cat >> <file> <<'CORPUS_EOF'`. The quotes stop the shell from expanding `$(...)` or backticks in fact text. Pick a delimiter that appears in none of the lines.
+- **No shell append.** If none is available, write nothing. Never write a whole file over a corpus file. List the lines in Deliver, so the user can add them.
 
 ### Named corpus server
 
 **Searching.** Use the server's search tool. Pass `RETRACTED` and domain names as ordinary query terms.
 
-**Writing.** A server holds documents, so each write is a new document:
+**Writing.** A server holds documents, so each write is a new document, made in these steps.
 
 1. For each domain with lines to write, create one new markdown file named `<domain>-facts-<YYYYMMDD-HHMMSS>.md`. Its first line is the domain header line from the corpus directory rules, followed by the fact lines.
 2. Put the file where the server's add tool can reach it. Follow that tool's own description, for example a library folder it names. Never overwrite an existing file; the timestamp keeps the name new.
@@ -197,11 +192,11 @@ Create the directory if it is missing. If the chosen location is temporary:
 
 The evidence packet exists only for this run and holds facts only. Anything phrased as "should", "better", "recommend" or "prefer" is a judgment and is left out.
 
-Number each entry:
+Number each entry, as in this example.
 
 ```
 E7 | tags: postgres, data | observed | Advisory locks are session-scoped and are lost under transaction-mode pooling. | src: corpus: pgbouncer-docs §features
-E8 | tags: auth, data | observed | Sessions are stored in Redis with a 24h TTL; no refresh path exists. | src: internal/auth/session.go:88
+E8 | tags: auth, data | observed | Sessions are stored in Redis and expire after 24 hours; no refresh path exists. | src: internal/auth/session.go:88
 ```
 
 | Field | Contents |
@@ -216,16 +211,13 @@ Use this template for scouts in this phase, and for research in Phase 4 Step 6.
 
 ```
 Find facts about {area or question}. Allowed inputs: {any of: these repo paths <paths>; these documentation-search tools <names>; web search}. If repo paths are allowed, read at most 40 files.
-{Unless the user said the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
+{Unless the user said that the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
 Never write a secret value into a fact; say only where it lives.
 Return only numbered fact lines, at most 15, in exactly this format:
 N. tags: <topic tags>, <one or more of: api, data, ops, ci, deploy, incident, security, cost, stack, user-intent> | <observed|inferred> | <one-sentence fact, no recommendations> | src: <file:line, corpus: doc §section, or URL> [| from: line <numbers of your lines it was inferred from>]
 ```
 
-When you add the returned lines to the packet:
-
-- renumber them as E-ids;
-- rewrite each `from: line N` as the matching E-id.
+When you add the returned lines to the packet, renumber them as E-ids, and rewrite each `from: line N` as the matching E-id.
 
 ### Checkpoint
 
@@ -249,7 +241,7 @@ After this point the requirement list changes only in Phase 4 Step 1.
 
 ### Lenses
 
-Each proposer gets a lens. A lens has four parts: an objective, an evidence slice, a hard constraint and a default model. Varying all four is what makes proposals differ in substance and not just in tone.
+Each proposer gets a lens. A lens has four parts: an objective, an evidence slice, a hard constraint and a default model. Proposals differ in substance, not just in tone, because all four parts vary.
 
 | Lens | Objective | Evidence slice (by kind tag) | Hard constraint | Model |
 |---|---|---|---|---|
@@ -280,7 +272,7 @@ Fill in this template, and add nothing from your own view:
 ```
 You are one of several independent designers. You cannot see the others, and should not guess what they will do.
 Allowed inputs: this message{, plus read-only queries to these documentation-search tools: <names>}{ Buy-not-build only: , plus web search}. Do not read the repository or any other files, and do not use any other tools.
-{Unless the user said the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
+{Unless the user said that the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
 
 Problem: {problem statement}
 Requirements (address every in-scope one): {R-list with scope tags}
@@ -327,7 +319,7 @@ UNVERIFIED assumptions do not disqualify. They carry forward to Step 6.
 ### Step 3: Trace and can't-miss
 
 1. **Trace.** Cut every component that serves neither a requirement nor a can't-miss item, then re-run Step 2.
-2. **Can't-miss.** Eliminate a proposal that leaves any can't-miss item unmitigated. This includes items marked N/A at framing that this design makes relevant.
+2. **Can't-miss.** Eliminate a proposal that leaves any can't-miss item unmitigated. Items marked N/A at framing count too, when this design makes them relevant.
 
 ### Step 4: Diversity check (M and L only, once)
 
@@ -347,7 +339,7 @@ Recount each survivor's complexity yourself.
 | Irreversible step | +3 |
 | Recurring manual step | +1 |
 
-The lowest score wins. Break ties in this order:
+The lowest score wins. Break ties in this order.
 
 1. fewer places state lives;
 2. fewer new technologies;
@@ -360,22 +352,18 @@ Run this step only in one of these cases:
 - the top two scores are within 2 points;
 - the leader rests on an UNVERIFIED assumption or on a fact a proposer found itself.
 
-Then:
+Then work through these steps.
 
 1. For each unknown, write "if X then Pa wins; if Y then Pb wins". Keep only the unknowns that flip the winner. For a single leader, write "if X the leader holds; if Y the next survivor wins".
 2. Resolve researchable unknowns yourself, or with one research subagent using the research template. Re-check any proposer-found fact against its cited source, and add confirmed facts to the packet.
 3. Ask the user the rest: at most 3 questions, in one message.
-4. If the user is not present, pick the lower score, using the Step 5 tiebreaks. The unknown stays open.
+4. If no person is present, pick the lower score, using the Step 5 tiebreaks, and leave the unknown open.
 
 ### Step 7: Choose or synthesize
 
 **Choose.** Take the winner as it stands, or merge in parts from other survivors when that lowers the score or closes a gap.
 
-**Design format.** The chosen design has three parts:
-
-- a components table, in the proposer format;
-- a numbered decisions list (D#);
-- coverage rows.
+**Design format.** The chosen design consists of a components table in the proposer format, numbered decisions (D#) and coverage rows.
 
 **Requirements for the design.**
 
@@ -385,7 +373,7 @@ Then:
 - **Claim check.** Every claim about how a library, service or command behaves is backed by an E-id that is not `unverified`. If it is not, confirm it now against a public source and add it to the packet as an `observed` E-id. Re-check any `unverified` corpus fact the design relies on the same way. Otherwise mark the claim unconfirmed.
 - Every UNVERIFIED assumption, unconfirmed claim and open unknown stays marked on the rows that depend on it.
 
-**No survivors.** If no proposal survived Steps 2 and 3, build the design yourself:
+**No survivors.** If no proposal survived Steps 2 and 3, build the design yourself, in three steps.
 
 1. Start from the components whose coverage rows were sound, from any proposal.
 2. Cover the gaps.
@@ -394,7 +382,7 @@ Then:
 **Re-gate.** Run Steps 2 and 3 on the whole design before verifying.
 
 1. If it fails, fix the failing rows yourself and re-gate once more.
-2. If it still fails, fall back to the best unmerged survivor that passes. This can happen at most once per run.
+2. If it still fails, fall back to the best unmerged survivor that passes. Fall back at most once per run.
 3. If none passes, continue with the design and keep the failures as open rows.
 
 ## Phase 5: Verify
@@ -403,15 +391,15 @@ Then:
 
 **Allowed inputs, and nothing else:**
 
-- the requirement list and scope;
-- the can't-miss list;
-- the final design (components, decisions, coverage);
-- the evidence packet;
-- the list of open unknowns, UNVERIFIED assumptions and unconfirmed claims.
+- requirement list and scope;
+- can't-miss list;
+- final design (components, decisions, coverage);
+- evidence packet;
+- list of open unknowns, UNVERIFIED assumptions and unconfirmed claims.
 
 ### How-ledger rules
 
-**Rows.** Write these rows:
+**Rows.** Write the following rows.
 
 - For each component the design introduces or changes, five rows:
   1. How is it triggered?
@@ -421,19 +409,14 @@ Then:
   5. How is it deployed or changed?
 - For each in-scope requirement, one row: how is it satisfied? Answer with a step trace through C-ids and D-ids.
 
-**What counts as answered.** An answer names who acts, what they do and what they act on. It also cites one of:
-
-- an E-id;
-- a C-id;
-- a D-id;
-- a named file path, library or command.
+**What counts as answered.** An answer names who acts, what they do and what they act on. It also cites an E-id, C-id or D-id, or names a file path, library or command.
 
 A library or command citation only shows which tool is used. It is not evidence of how that tool behaves. A behavior claim needs an E-id that is not marked `unverified`.
 
 A row stays OPEN if it:
 
 - uses a not-addressed word; or
-- relies on an open unknown, an UNVERIFIED assumption, or an unconfirmed claim.
+- relies on any open unknown, UNVERIFIED assumption or unconfirmed claim.
 
 **Depth.**
 
@@ -456,7 +439,7 @@ A row stays OPEN if it:
 
 ### Verifier prompt
 
-Paste the How-ledger rules subsection above where the template says `{How-ledger rules}`.
+Paste the How-ledger rules subsection where the template says `{How-ledger rules}`.
 
 ```
 You are verifying a design you did not write. Allowed inputs: this message only; do not open any files or use any tools. Build its How-ledger using these rules:
@@ -470,12 +453,12 @@ Return: the ledger, every OPEN row, every contradiction, every can't-miss proble
 
 1. Fix the open rows, contradictions and can't-miss problems yourself.
 2. If a fix adds, removes or rewires a component, first run the Phase 4 Step 7 re-gate on the design.
-3. Send the updated design, marked with what changed, to a fresh verifier subagent with the same allowed inputs. It re-checks:
-   - every row that was OPEN;
-   - every reported contradiction and can't-miss problem;
-   - every row of a changed component;
-   - every requirement row whose trace passes through a changed component or decision;
-   - every interface edge that touches a changed component.
+3. Send the updated design, marked with what changed, to a fresh verifier subagent with the same allowed inputs. It re-checks all of these:
+   - rows that were OPEN;
+   - reported contradictions and can't-miss problems;
+   - all rows of a changed component;
+   - requirement rows whose trace passes through a changed component or decision;
+   - interface edges that touch a changed component.
 4. After 2 rounds, ask the user about whatever is still open (at most 3 questions). Apply the answers as a third and final round, verified the same way. If no person is present, skip this round.
 5. If a re-gate falls back to a different survivor during repair, verification restarts from the beginning of Phase 5. The repair-round count does not reset.
 6. Anything still open after the last round stays open.
