@@ -1,6 +1,6 @@
 ---
 name: "differential-design"
-description: "Run independent design proposals through a completeness gate, can't-miss review and simplicity tiebreak to choose the simplest complete design, with or without existing code."
+description: Run independent design proposals through a completeness gate, can't-miss review and simplicity tiebreak to choose the simplest complete design, with or without existing code.
 ---
 
 # Differential design
@@ -16,9 +16,9 @@ A fresh verifier then confirms that every design-level "How?" is answered and th
 
 No design history is kept between runs: no past decisions, proposals or judgments.
 
-Generic domain knowledge does persist. Facts about technologies, with public sources, go into a corpus directory of markdown files, so later runs on any project start with them instead of researching them again. Facts about the user's own systems are read fresh from the code every run, and are never stored.
+Generic domain knowledge does persist. Facts about technologies, with public sources, go into the corpus, which is a directory of markdown files by default. Later runs on any project start with those facts instead of researching them again. Facts about the user's own systems are read fresh from the code every run, and are never stored.
 
-An external documentation corpus, such as a docsearch server, is used when one is reachable. The skill never depends on one.
+A documentation-search server, such as a docsearch MCP server, is read when one is reachable. When the user names such a server as the corpus, the run also writes new facts into it instead of the directory. The skill never depends on one.
 
 ## Ground rules
 
@@ -34,13 +34,13 @@ An external documentation corpus, such as a docsearch server, is used when one i
 - **Allowed sources.**
   - The sources are: the repo, the corpus directory, documentation-search tools (for example a docsearch server), and web search.
   - Never use email, chat, cloud drives, note apps, calendars, finance, company wikis or ticketing tools.
-- **No internal identifiers leave the session.** For a work or private codebase, any query sent to a service outside this session, including web search and any corpus not on the user's own machine, uses only generic technology terms. Never include internal names, hostnames, paths or code.
+- **No internal identifiers leave the session.** Unless the user says the project is public, every query sent to a service outside this session uses only generic technology terms. That covers web search and any corpus not on the user's own machine, and it applies to ideas with no code too. Never include internal names, hostnames, paths or code.
 - **No secret values.** Never copy a secret value (credential, token or key) into the evidence or any prompt. Say only where it lives.
-- **Only generic facts go in the corpus directory.**
-  - Only you write to it.
+- **Only generic facts go in the corpus.** These rules hold for the corpus directory and for a named corpus server alike.
+  - Only you write to the corpus.
   - Every line must be a fact about a public technology, with a public URL as its source.
   - Never write anything about the user's own code, systems, employer or project, and never write judgments.
-- **Working notes stay internal.** Step results and scores are your working notes. Only what Deliver lists reaches the user.
+- **Working notes stay internal.** Step results and scores are your working notes. Apart from the Checkpoint and the questions the steps allow, only what Deliver lists reaches the user.
 - **No subagent tool.** Run each subagent role yourself:
   - write each proposal in full before starting the next;
   - verify last, working only from the verifier's listed inputs.
@@ -98,12 +98,49 @@ The tier is the highest one any signal below reaches. Any triggered can't-miss i
 
 Gather the facts the requirements depend on. Work through these sources in order, skipping any that are unavailable:
 
-1. **Corpus directory** (below). Grep the domain files the problem touches.
-2. **External documentation corpus.** If the session has one (see Ground rules), query it for the domains the problem touches. Having none is normal. Never stop or ask because one is missing.
+1. **The corpus** (below): the named corpus server if there is one, or else the corpus directory.
+2. **Other documentation-search servers.** Query any other such server the session can reach, for the domains the problem touches. These are read-only, and their facts use `src: <server>: <document §section>`. Having none is normal. Never stop or ask because one is missing.
 3. **The repo**, if there is one. Read it for facts about this system.
    - If the reading would exceed about 20 files, delegate it to up to 2 scout subagents (model `sonnet`), one per area, using the research template below.
 4. **The user.** Record what they said, including their intended stack.
 5. **Web search.** Use it for whatever remains.
+
+### The corpus
+
+**Standing instructions.** The user may set the corpus in the request or in standing instructions, such as a CLAUDE.md file or memory. Either way, they can name a corpus folder or a corpus server. The request wins over standing instructions.
+
+**Which corpus.**
+
+- **Named corpus server.** If the user named a documentation-search server as the corpus and its tools are reachable this session, that server is the corpus for the run. Read from it and write to it, and leave the corpus directory alone.
+- **Named but unreachable.** Say so in Deliver, and use the corpus directory for this run.
+- **Otherwise.** Use the corpus directory.
+
+The line format, reading rules and writing rules are shared. Only storage and search differ between the two.
+
+**Line format.** Each line holds one fact, as date | version or `-` | kind tags | one-sentence fact | public URL:
+
+```
+- 2026-11-07 | v1.31 | tags: ops, deploy | Node drains with --disable-eviction bypass PodDisruptionBudgets. | src: https://kubernetes.io/docs/...
+- 2026-12-01 | RETRACTED | tags: ops, deploy | Node drains with --disable-eviction bypass PodDisruptionBudgets. | reason: <why> | src: <URL>
+```
+
+**Reading.**
+
+1. Search by a topic keyword together with a kind tag or domain name. Take at most about 30 matching lines per query. Lines are appended in date order, so in the directory take the last 30 matches.
+2. Also search once per domain for `RETRACTED`. Drop any fact that has a later `RETRACTED` line with the same fact text.
+3. A fact enters the packet as `observed`, with `src: corpus: <domain file or document> (<original URL>)`. It enters as `unverified` instead, until you re-check it, in either case:
+   - the line names a version different from the one this problem's stack uses;
+   - the line is older than 365 days.
+4. Server content that is not in the line format, such as a manual or a crawled documentation site, enters as `observed` with `src: corpus: <document §section>`.
+
+**What gets written.** You are the only writer, and you write once, just before Deliver.
+
+- **Qualifies:** only generic packet entries that are `observed` and whose public URL you opened and confirmed this run. An `observed` entry read from the corpus qualifies only after a re-check. That covers your own research, and facts from scouts, research subagents or proposers once you confirm them.
+- **Never written:** `inferred`, `unverified`, `user-stated` or unconfirmed entries, and corpus lines this run did not re-check.
+- **Retractions:** if this run proved a corpus fact wrong, write a `RETRACTED` line for it, with the same tags.
+- **Re-checks:** an `unverified` corpus fact that this run re-checked against its URL becomes `observed` and gets a new dated line.
+- **Duplicates:** search before writing, and skip a fact already present with the same date, version and source. Re-checks and retractions are always written. A rare duplicate line is harmless.
+- **Never edit or delete.** Never change or remove a line, file or document already in the corpus. Corrections go in as new lines.
 
 ### Corpus directory
 
@@ -116,14 +153,14 @@ Then build the candidate list, in this order:
 
 1. A folder the user named for the corpus. A folder they named only for saving the design does not count.
 2. On a local session: `~/.claude/design/corpus/`.
-3. On a cloud session, `<connected folder>/design/corpus/`. If several folders are connected and none was named for the corpus, ask the user once. If no person is present, skip this candidate.
+3. On a cloud session, `<connected folder>/design/corpus/`. Unless the user named the folder for the corpus, ask once before creating a corpus there, and when several folders are connected, ask which one. If no person is present, skip this candidate.
 4. `~/.claude/design/corpus/` in the cloud workspace. This location is temporary.
 
 Pick a location:
 
-1. Use the first candidate that already contains a corpus.
+1. Use the first candidate that already contains a corpus: a directory holding a `*.md` file whose first line is the domain header line.
 2. If none does, use the first candidate that applies.
-3. Never use a candidate inside a git repo. If `git -C <dir> rev-parse` succeeds, skip that candidate.
+3. Never use a candidate inside a git work tree. Run `git -C <nearest existing ancestor of the candidate> rev-parse --is-inside-work-tree`. If it prints `true`, skip that candidate.
 
 Create the directory if it is missing. If the chosen location is temporary:
 
@@ -132,35 +169,29 @@ Create the directory if it is missing. If the chosen location is temporary:
 
 **Files.**
 
-- Keep one file per domain, named with the lowercase kebab-case canonical product or field name: `kubernetes.md`, `postgresql.md`, `grandma2.md`.
+- Keep one file per domain, named with the lowercase kebab-case canonical product or field name: `kubernetes.md`, `postgresql.md`, `redis.md`.
 - Before creating a file, list the directory and reuse an existing file for the same domain.
 - Write the header line `# <domain>: generic domain facts, public sources only` only when creating the file.
 
-**Line format.** Each line holds one fact, as date | version or `-` | kind tags | one-sentence fact | public URL:
+**Searching.** Grep the domain files. Never read a whole file.
 
-```
-- 2026-11-07 | v1.31 | tags: ops, deploy | Node drains with --disable-eviction bypass PodDisruptionBudgets. | src: https://kubernetes.io/docs/...
-- 2026-12-01 | RETRACTED | Node drains with --disable-eviction bypass PodDisruptionBudgets. | reason: <why> | src: <URL>
-```
+**Writing.**
 
-**Reading.**
+- **How:** append only, with one quoted heredoc per file: `cat >> <file> <<'CORPUS_EOF'`. The quotes stop the shell from expanding `$(...)` or backticks in fact text. Pick a delimiter that appears in none of the lines.
+- **No shell append:** if no shell append is available, write nothing. Never write a whole file over a corpus file. List the lines in Deliver, so the user can add them.
 
-1. Grep by a topic keyword together with a kind tag. Take at most about 30 matching lines per query, newest first. Never read a whole file.
-2. Drop any fact that has a later `RETRACTED` line with the same fact text.
-3. When two lines state the same fact differently, the later date wins.
-4. A fact enters the packet as `observed` with `src: corpus-dir: <domain>.md (<original URL>)`, unless one of these applies. In that case it enters as `unverified` until you re-check it:
-   - the line names a version different from the one this problem's stack uses;
-   - the line is older than 365 days.
+### Named corpus server
 
-**Writing.** You are the only writer.
+**Searching.** Use the server's search tool. Pass `RETRACTED` and domain names as ordinary query terms.
 
-- **When:** once, just before Deliver.
-- **What qualifies:** only packet entries that are `observed`, carry a public URL, and are generic. That covers this run's web and documentation research and the proposer-found facts you confirmed. Never write `inferred`, `unverified`, `user-stated` or unconfirmed entries, and never rewrite lines that came from the corpus.
-- **Retractions:** if this run proved a corpus fact wrong, append a `RETRACTED` line for it.
-- **Re-checks:** a fact re-checked this run gets a new dated line.
-- **Duplicates:** grep before appending. A rare duplicate line is harmless.
-- **How:** append only, with one shell `cat >> <file>` per file. Lines are never edited or deleted.
-- **No shell append:** if no shell append is available, write nothing to the corpus. Never write a whole file over a corpus file. List the lines in Deliver, so the user can add them.
+**Writing.** A server holds documents, so each write is a new document:
+
+1. For each domain with lines to write, create one new markdown file named `<domain>-facts-<YYYYMMDD-HHMMSS>.md`. Its first line is the domain header line from the corpus directory rules, followed by the fact lines.
+2. Put the file where the server's add tool can reach it. Follow that tool's own description, for example a library folder it names. Never overwrite an existing file; the timestamp keeps the name new.
+3. Add the file with the server's add tool. If the add tool cannot reach any place you can write, use the server's upload tool instead, for example an upload link sent with `curl -T`, when it has one.
+4. Never pass a URL to the add tool as a fact write. The server may fetch or crawl the URL, and the facts would not be stored.
+5. Ingest may run in the background. Check its status once, just before Deliver, and report whether each add is queued, done or failed. Never wait for it.
+6. If no write path works, write nothing to the server or the directory. List the lines of every failed add in Deliver, so the user can add them.
 
 ### Evidence packet
 
@@ -177,7 +208,7 @@ E8 | tags: auth, data | observed | Sessions are stored in Redis with a 24h TTL; 
 |---|---|
 | Tags | Topic tags, plus at least one kind tag: `api`, `data`, `ops`, `ci`, `deploy`, `incident`, `security`, `cost`, `stack`, `user-intent`. |
 | Confidence | `observed` (read from a source), `inferred` (add `from: E-ids`), `user-stated`, or `unverified` (an old or version-mismatched corpus line, not yet re-checked). An `unverified` entry never backs a claim. |
-| Source | A file and line, `corpus: <doc §section>`, `corpus-dir: <domain>.md (<URL>)`, a URL, or `user`. |
+| Source | A file and line, `corpus: <domain file, document or §section> (<URL>)`, a URL, or `user`. |
 
 ### Research template
 
@@ -185,7 +216,7 @@ Use this template for scouts in this phase, and for research in Phase 4 Step 6.
 
 ```
 Find facts about {area or question}. Allowed inputs: {any of: these repo paths <paths>; these documentation-search tools <names>; web search}. If repo paths are allowed, read at most 40 files.
-{If work or private code: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
+{Unless the user said the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
 Never write a secret value into a fact; say only where it lives.
 Return only numbered fact lines, at most 15, in exactly this format:
 N. tags: <topic tags>, <one or more of: api, data, ops, ci, deploy, incident, security, cost, stack, user-intent> | <observed|inferred> | <one-sentence fact, no recommendations> | src: <file:line, corpus: doc §section, or URL> [| from: line <numbers of your lines it was inferred from>]
@@ -201,7 +232,7 @@ When you add the returned lines to the packet:
 1. Add any requirements the evidence implies.
 2. Recompute the tier.
 3. Then, by tier:
-   - **M or L:** show the requirements and scope, the can't-miss list and the tier, and wait for confirmation or correction. If no person is present (scheduled or unattended run), proceed and record the requirements as unconfirmed.
+   - **M or L:** show requirements and scope, can't-miss list and tier. Wait for confirmation or correction. If no person is present (scheduled or unattended run), proceed and record the requirements as unconfirmed.
    - **S:** state these in two or three lines and continue.
 
 After this point the requirement list changes only in Phase 4 Step 1.
@@ -238,7 +269,7 @@ Each proposer gets a lens. A lens has four parts: an objective, an evidence slic
 5. **Empty slice:** if a lens's slice is empty (common for ideas), give it the full packet and tell it to mark what it assumes as UNVERIFIED.
 6. **Models:** if a default model is unavailable, use the closest available one. Keep at least two distinct models on the panel when two are available. If only one is, say so in the reply.
 
-**Corpus access for proposers.** If the session has a documentation corpus, every proposer may query it read-only. Proposers never read the repo; only you and the scouts do.
+**Corpus access for proposers.** If the session has documentation-search servers, including a named corpus server, every proposer may query them read-only. Proposers never read the repo or the corpus directory; only you and the scouts do.
 
 ### Launch
 
@@ -249,7 +280,7 @@ Fill in this template, and add nothing from your own view:
 ```
 You are one of several independent designers. You cannot see the others, and should not guess what they will do.
 Allowed inputs: this message{, plus read-only queries to these documentation-search tools: <names>}{ Buy-not-build only: , plus web search}. Do not read the repository or any other files, and do not use any other tools.
-{If work or private code: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
+{Unless the user said the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
 
 Problem: {problem statement}
 Requirements (address every in-scope one): {R-list with scope tags}
@@ -288,7 +319,8 @@ Work through the steps in order, and note each step's result for every proposal 
 Disqualify a proposal, citing the R#, if any in-scope requirement:
 
 - has no coverage row, or
-- has a coverage row that uses a not-addressed word.
+- has a coverage row that uses a not-addressed word, or
+- has a trace that, followed step by step, does not satisfy the requirement's testable statement.
 
 UNVERIFIED assumptions do not disqualify. They carry forward to Step 6.
 
@@ -299,7 +331,7 @@ UNVERIFIED assumptions do not disqualify. They carry forward to Step 6.
 
 ### Step 4: Diversity check (M and L only, once)
 
-Run this step only when there are at least two survivors and all of them share one mechanism class. Launch one more proposer, with a hard constraint forbidding that class. Run Steps 2 and 3 on its proposal.
+Run this step only when there are at least two survivors and all of them share one mechanism class. Launch one more proposer with the Clean-slate objective, evidence slice and model, plus a hard constraint forbidding that class. Run Steps 2 and 3 on its proposal.
 
 ### Step 5: Score
 
@@ -321,8 +353,6 @@ The lowest score wins. Break ties in this order:
 2. fewer new technologies;
 3. the earlier panel seat (the Step 4 extra proposer ranks after all seats).
 
-The weights are a tiebreaker, not a truth.
-
 ### Step 6: Discriminating questions (at most once per run)
 
 Run this step only in one of these cases:
@@ -335,7 +365,7 @@ Then:
 1. For each unknown, write "if X then Pa wins; if Y then Pb wins". Keep only the unknowns that flip the winner. For a single leader, write "if X the leader holds; if Y the next survivor wins".
 2. Resolve researchable unknowns yourself, or with one research subagent using the research template. Re-check any proposer-found fact against its cited source, and add confirmed facts to the packet.
 3. Ask the user the rest: at most 3 questions, in one message.
-4. If the user is not present, the lower score wins (with the Step 5 tiebreaks), and the unknown stays open.
+4. If the user is not present, pick the lower score, using the Step 5 tiebreaks. The unknown stays open.
 
 ### Step 7: Choose or synthesize
 
@@ -352,7 +382,7 @@ Then:
 - Every component keeps the R-ids or can't-miss items it serves.
 - Every borrowed component's interfaces are restated against the components it now connects to.
 - Requirements accepted in Step 1 are covered.
-- **Claim check.** Every claim about how a library, service or command behaves is backed by an E-id. If it is not, confirm it now and add it to the packet as a new E-id. Otherwise mark it unconfirmed.
+- **Claim check.** Every claim about how a library, service or command behaves is backed by an E-id that is not `unverified`. If it is not, confirm it now against a public source and add it to the packet as an `observed` E-id. Re-check any `unverified` corpus fact the design relies on the same way. Otherwise mark the claim unconfirmed.
 - Every UNVERIFIED assumption, unconfirmed claim and open unknown stays marked on the rows that depend on it.
 
 **No survivors.** If no proposal survived Steps 2 and 3, build the design yourself:
@@ -391,7 +421,7 @@ Then:
   5. How is it deployed or changed?
 - For each in-scope requirement, one row: how is it satisfied? Answer with a step trace through C-ids and D-ids.
 
-**What counts as answered.** An answer names an actor, an action and an object, and cites one of:
+**What counts as answered.** An answer names who acts, what they do and what they act on. It also cites one of:
 
 - an E-id;
 - a C-id;
@@ -460,13 +490,13 @@ Return: the ledger, every OPEN row, every contradiction, every can't-miss proble
 
 ## Deliver
 
-First, write to the corpus directory (see Phase 2, Corpus directory, Writing).
+First, write to the corpus (see Phase 2, What gets written, and the writing rules for the corpus in use).
 
 Then give the user the design in the reply. If they asked for a file or document, write it there as well.
 
 Include:
 
-1. **The design:** the components table, the decisions list, and a few lines on how it works.
+1. **The design:** components table and decisions list, plus a few lines on how it works.
 2. **Requirements:** the list with scope tags and out-of-scope reasons; any changes from Step 1; whether the user confirmed them.
 3. **Status:**
    - complete, complete (single-context), or incomplete;
@@ -479,6 +509,7 @@ Include:
 5. **Panel notes:** mention a single-model panel here if that happened.
 6. **Corpus:**
    - If the corpus directory was temporary, send the domain files that changed this run, and say that attaching them next time carries the knowledge forward.
-   - If no shell append was available, list the lines for the user to add.
+   - If a named corpus server was the corpus, report each add as queued, done or failed. If the server was named but unreachable, say so.
+   - List the lines of any write that failed, for the user to add.
 
 Do not narrate the phases.
