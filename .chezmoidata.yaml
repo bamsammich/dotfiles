@@ -31,6 +31,7 @@ global:
       - "zed@preview"
       - "zen"
       - "aerospace"
+      - "wireshark-app"
     mas: []
     taps:
       - "domt4/autoupdate"
