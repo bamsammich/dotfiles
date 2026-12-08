@@ -12,7 +12,7 @@ Several independent proposers each design a solution to the user's problem from 
 3. Rank the survivors by countable complexity.
 4. Select the winner, or synthesize a design from the pieces.
 
-A fresh verifier then confirms that every design-level "How?" is answered and that no two parts of the design contradict each other. The user gets the design.
+A fresh verifier then confirms that every design-level "How?" is answered and that no two parts of the design contradict each other. At tier L, the proposers then rebut the verified design and vote on each other's changes, and the user approves the changes a majority passed. The user gets the design.
 
 Runs keep no design history, so no past decisions, proposals or judgments carry over.
 
@@ -28,7 +28,7 @@ The run also reads any documentation-search server it can reach, such as a docse
   - "handle" with no mechanism named
   - a passive sentence with no actor
 - **Isolation.**
-  - Proposers never see each other's output or your leanings.
+  - Until Phase 6, proposers never see each other's output or your leanings.
   - The verifier never sees the proposals.
   - Every subagent prompt states its allowed inputs, and the subagent gets nothing else.
 - **Allowed sources.**
@@ -40,7 +40,7 @@ The run also reads any documentation-search server it can reach, such as a docse
   - Only you write to the corpus.
   - Every line must be a fact about a public technology, with a public URL as its source.
   - Never write anything about the user's own code, systems, employer or project, and never write judgments.
-- **Working notes stay internal.** Step results and scores are your working notes. The user sees only the Checkpoint, any question a step allows, and what Deliver lists.
+- **Working notes stay internal.** Step results and scores are your working notes. The user sees only the Checkpoint, any question a step allows, the Phase 6 debate files and tally, and what Deliver lists.
 - **No subagent tool.** If the session cannot launch subagents, play every role yourself:
   - write each proposal in full before starting the next;
   - verify last, working only from the verifier's listed inputs.
@@ -471,6 +471,92 @@ Return: the ledger, every OPEN row, every contradiction, every can't-miss proble
 | **Complete (single-context)** | The same, under the no-subagent fallback. |
 | **Incomplete** | Anything else. Never describe an incomplete design as complete. |
 
+## Phase 6: Debate
+
+Run this phase at tier L once Phase 5 is done, and at M when the user asks for it. Skip it under the no-subagent fallback.
+
+A verifier checks the design against the requirements. The proposers whose designs lost know the alternatives in detail, and they find simplifications and missed failure paths that a requirement check does not look for. In this phase they propose changes to the chosen design, vote on each other's changes, and argue with each item's authors before a final vote.
+
+| Role | Does | Never |
+|---|---|---|
+| Proposer | Proposes changes, votes, and answers objections to its own items | Votes in round 1 on its own items |
+| Arbiter (you) | Merges and numbers items, routes messages, checks facts, tallies votes | Votes, argues for an item, or rewrites an item's text |
+
+**Panel.** Every Phase 3 proposer takes part, the Step 4 extra proposer too, whether or not its design survived. Resume each one with its own context where the session allows it, by sending a message to its agent ID. Otherwise launch it fresh on its original model, with its proposal pasted in.
+
+**Inputs.** From this phase on, a proposer may read the chosen design, requirements, can't-miss list, evidence packet and debate files. It may also read the repo, citing `file:line` for every claim about it. The rule on outside services still applies.
+
+**Files.** Keep the debate in one folder of session scratch space. Each file below is written for the user to review, so keep every one a table with one row per item.
+
+| File | Holds |
+|---|---|
+| `rebuttal-list.md` | Facts you checked, as F-a, F-b, and so on, each with its source. Then: Item, Authors, Concerns, Proposed change, Evidence and caveats. |
+| `round1-<seat>.md` | One file per proposer: Item, Vote, Reason or evidence, Question for the authors. |
+| `round2-threads.md` | New facts. Then: Item, Authors, Round 1 votes, Objections and questions for the authors, and the authors' answer. |
+| `round3-ballot.md` | New facts. Then: Item, Authors, Final text. |
+| `round3-votes.md` | Item, one column per seat, ACCEPT count, Result with the reason for any REJECT. |
+
+### Step 1: Rebuttals
+
+Send each proposer this message, with the design, requirements, can't-miss list and evidence packet:
+
+```
+The design the panel chose follows this message, and it may differ from yours. Propose at most 3 changes to it, each one making it simpler, closing a gap, or removing a risk. Every in-scope requirement must stay covered after your change. Do not argue for your own design as a whole.
+For each change return: Concerns (R, C, D or can't-miss ids) | Proposed change, naming the components it touches | Evidence (E-ids, file:line or URL) | Caveats and UNVERIFIED items.
+Return "none" if you have no change.
+```
+
+Then build `rebuttal-list.md`.
+
+1. Merge changes that two proposers raised on their own into one item, listing both as authors.
+2. Number the items X1, X2, and so on.
+3. Check against the source every fact an item rests on that you can check. Record each as an F-id. An item whose central fact is false stays on the list with the F-id beside it, and its author may withdraw it in round 1.
+4. Strike an item that would leave an in-scope requirement uncovered or would contradict a requirement, citing the R#.
+
+### Step 2: Round 1
+
+Send every proposer the list. Each votes on every item it did not write:
+
+| Vote | Meaning |
+|---|---|
+| ACCEPT | Take the item as written. |
+| REFUTE | Reject it. Evidence is required. |
+| AMEND | Take it only with a stated change. |
+
+Any vote may carry a question for the item's authors. An author may withdraw or amend its own items.
+
+### Step 3: Round 2
+
+Write `round2-threads.md`. Answer a question yourself, as a new F-id, when the source settles it. Send each author the rows of its own items. The author concedes, amends or defends, with evidence, and its answer becomes the item's final text.
+
+- A withdrawn item leaves the ballot unless another proposer takes it over as its author in this round.
+- An amendment that changes an item's mechanism becomes a new item, authored by the proposer who wrote the amendment.
+- When the authors of one item write different final texts, both go on the ballot, as X1-a and X1-b.
+
+### Step 4: Round 3
+
+Send every proposer the ballot. Each votes ACCEPT or REJECT on every item, its own included, with a one-line reason, and names its preferred form of any split item.
+
+An item passes when more than half the panel accepts it. When both forms of a split item pass, the form with more ACCEPT votes wins, and a tie goes to the form more proposers preferred.
+
+### Step 5: Check the passed list
+
+1. **Minority objections.** Check each REJECT reason on a passed item against the source. When one holds, write the fix the item needs beside it.
+2. **User requirements outrank votes.** A passed item that contradicts a requirement the user confirmed, or added during the debate, is struck whatever its vote.
+3. **Conflicts.** When two passed items conflict, the one with more ACCEPT votes wins. On a tie, ask the user.
+
+### Step 6: Apply
+
+Show the user, in one message:
+
+- passed items, as a table of Item, Votes and Change;
+- fixes from Step 5;
+- struck and withdrawn items, each with its reason.
+
+Apply only what the user approves. If no person is present, apply nothing, and deliver the tally beside the design as Phase 5 left it.
+
+After applying the approved items, run the Phase 4 Step 7 re-gate. Then verify the result as one more Phase 5 repair round, which does not count against the limit of 2.
+
 ## Deliver
 
 First, write to the corpus (see Phase 2, What gets written, and the writing rules for the corpus in use).
@@ -490,7 +576,8 @@ Include:
    - any decisive gate or can't-miss outcome;
    - one line on what would have to be true for the runner-up to win.
 5. **Panel notes:** mention a single-model panel here if that happened.
-6. **Corpus:**
+6. **Debate,** when Phase 6 ran: its folder, applied items with their votes, and items struck, withdrawn or left unapproved.
+7. **Corpus:**
    - If the corpus directory was temporary, send the domain files that changed this run, and say that attaching them next time carries the knowledge forward.
    - If a named corpus server was the corpus, report each add as queued, done or failed. If the server was named but unreachable, say so.
    - List the lines of any write that failed, for the user to add.
