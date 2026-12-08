@@ -501,6 +501,9 @@ A verifier checks the design against the requirements. The proposers whose desig
 Send each proposer this message, with the design, requirements, can't-miss list and evidence packet:
 
 ```
+Allowed inputs from now on: this message, every debate file the arbiter sends you, and read-only access to the repository, at most 40 files{, plus read-only queries to these documentation-search tools: <names>}. This replaces any earlier rule that kept you out of the repository. Cite file:line for every claim about the repository.
+{Unless the user said that the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
+Never write a secret value into a fact; say only where it lives.
 The design the panel chose follows this message, and it may differ from yours. Propose at most 3 changes to it, each one making it simpler, closing a gap, or removing a risk. Every in-scope requirement must stay covered after your change. Do not argue for your own design as a whole.
 For each change return: Concerns (R, C, D or can't-miss ids) | Proposed change, naming the components it touches | Evidence (E-ids, file:line or URL) | Caveats and UNVERIFIED items.
 Return "none" if you have no change.
