@@ -20,7 +20,7 @@
 # passphrase sha256: {{ $passphrase | sha256sum }}
 set -eu
 
-key="${HOME}/.ssh/id_ed25519"
+key="${HOME}/.ssh/id"
 ref="op://Private/SSH Key"
 {{- if .onepassword.account }}
 export OP_ACCOUNT={{ .onepassword.account | quote }}
