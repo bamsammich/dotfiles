@@ -64,3 +64,13 @@ sort = -committerdate
 {{ if .gitconfig_snippet }}
 {{ .gitconfig_snippet }}
 {{ end }}
+
+{{- /* Last, so an identity's settings override the defaults above. */}}
+{{- range .git_identities }}
+{{-   $name := .name }}
+{{-   range .match }}
+
+[includeIf {{ . | quote }}]
+  path = {{ printf "~/.config/git/identities/%s" $name | quote }}
+{{-   end }}
+{{- end }}

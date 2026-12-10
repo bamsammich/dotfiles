@@ -1,0 +1,105 @@
+{{- /*
+  Writes every SSH key this machine uses from 1Password, and one git include
+  file per entry in git_identities.
+
+  Keys: on macOS the default key goes to ~/.ssh/id. Each identity with a
+  onepassword block gets ~/.ssh/id_<name>, read from that block's account. On
+  macOS a key is stored encrypted with the passphrase kept in its 1Password
+  item, and the passphrase goes to the macOS Keychain, so ssh, git fetch and
+  commit signing never prompt. Linux writes identity keys unencrypted, as
+  dot_ssh/private_id_ed25519.tmpl does for the default key.
+
+  Include files: ~/.config/git/identities/<name>, which ~/.gitconfig includes
+  for each condition in the identity's match list.
+
+  chezmoi re-runs this script when a key's fingerprint or passphrase, or an
+  identity, changes. Only fingerprints, public keys and a hash of each
+  passphrase land in the rendered script; the secrets themselves are read
+  with `op` while it runs.
+*/ -}}
+{{- $darwin := eq .chezmoi.os "darwin" -}}
+{{- $keys := list -}}
+{{- if $darwin -}}
+{{-   $keys = append $keys (dict "file" "id" "vault" "Private" "item" "SSH Key" "account" .onepassword.account) -}}
+{{- end -}}
+{{- range .git_identities -}}
+{{-   if hasKey . "onepassword" -}}
+{{-     $ref := splitList "/" (trimPrefix "op://" .onepassword.item) -}}
+{{-     $keys = append $keys (dict "file" (printf "id_%s" .name) "vault" (index $ref 0) "item" (index $ref 1) "account" .onepassword.account) -}}
+{{-   end -}}
+{{- end -}}
+#!/bin/sh
+set -eu
+umask 077
+mkdir -p "${HOME}/.ssh" "${HOME}/.config/git/identities"
+work="$(mktemp -d "${HOME}/.ssh/.write-identities.XXXXXX")"
+trap 'rm -rf "${work}"' EXIT
+{{- if $darwin }}
+
+# Keys go into launchd's agent, which every process shares, never a shell's
+# private one. SSH_ASKPASS feeds the passphrase without a terminal prompt.
+SSH_AUTH_SOCK="$(/bin/launchctl getenv SSH_AUTH_SOCK)"
+export SSH_AUTH_SOCK
+printf '#!/bin/sh\nprintf "%%s\\n" "$SSH_KEY_PASSPHRASE"\n' > "${work}/askpass"
+chmod 700 "${work}/askpass"
+{{- end }}
+
+# write_key FILE REF [ACCOUNT]: writes ~/.ssh/FILE from the 1Password item REF.
+write_key() {
+  key="${HOME}/.ssh/$1"
+  ref="$2"
+  if [ -n "${3:-}" ]; then set -- --account "$3"; else set --; fi
+  op read "$@" "${ref}/private key?ssh-format=openssh" > "${work}/key"
+{{- if $darwin }}
+  passphrase="$(op read "$@" "${ref}/passphrase")"
+  # ssh-keygen only takes a new passphrase as an argument. It is visible in
+  # the process list for the instant ssh-keygen runs, on a single-user machine.
+  ssh-keygen -q -p -P "" -N "${passphrase}" -f "${work}/key" >/dev/null
+  mv -f "${work}/key" "${key}"
+  chmod 600 "${key}"
+  if SSH_KEY_PASSPHRASE="${passphrase}" SSH_ASKPASS="${work}/askpass" SSH_ASKPASS_REQUIRE=force \
+    /usr/bin/ssh-add --apple-use-keychain "${key}" </dev/null; then
+    echo "write-identities: ${key} is passphrase-protected and stored in the Keychain."
+  else
+    echo "write-identities: ${key} is passphrase-protected, but no agent was reachable." >&2
+    echo "write-identities: run: /usr/bin/ssh-add --apple-use-keychain ${key}" >&2
+  fi
+{{- else }}
+  mv -f "${work}/key" "${key}"
+  chmod 600 "${key}"
+{{- end }}
+}
+{{- range $keys }}
+{{-   $item := dict }}
+{{-   if .account }}
+{{-     $item = onepassword .item .vault .account }}
+{{-   else }}
+{{-     $item = onepassword .item .vault }}
+{{-   end }}
+{{-   $passphrase := "" }}
+{{-   $fingerprint := "" }}
+{{-   range $item.fields }}
+{{-     if eq .label "passphrase" }}{{ $passphrase = .value }}{{ end }}
+{{-     if eq .label "fingerprint" }}{{ $fingerprint = .value }}{{ end }}
+{{-   end }}
+{{-   $ref := printf "op://%s/%s" .vault .item }}
+
+# ~/.ssh/{{ .file }}: fingerprint {{ $fingerprint }}, passphrase sha256 {{ $passphrase | sha256sum }}
+{{-   if and $darwin (eq $passphrase "") }}
+echo "write-identities: the 1Password item {{ $ref }} has no \"passphrase\" field; leaving ~/.ssh/{{ .file }} unchanged." >&2
+{{-   else }}
+write_key {{ .file | quote }} {{ $ref | quote }} {{ .account | quote }}
+{{-   end }}
+{{- end }}
+{{- range .git_identities }}
+
+cat > "${HOME}/.config/git/identities/{{ .name }}" <<'EOF'
+[user]
+	email = {{ .email | quote }}
+{{- if hasKey . "onepassword" }}
+	signingKey = {{ onepasswordRead (printf "%s/public key" .onepassword.item) .onepassword.account | trim | quote }}
+[core]
+	sshCommand = "ssh -i ~/.ssh/id_{{ .name }} -o IdentitiesOnly=yes"
+{{- end }}
+EOF
+{{- end }}
