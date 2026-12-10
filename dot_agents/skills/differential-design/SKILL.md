@@ -12,7 +12,7 @@ Several independent proposers each design a solution to the user's problem from 
 3. Rank the survivors by countable complexity.
 4. Select the winner, or synthesize a design from the pieces.
 
-A fresh verifier then confirms that every design-level "How?" is answered and that no two parts of the design contradict each other. At tier L, the proposers then rebut the verified design and vote on each other's changes, and the user approves the changes a majority passed. The user gets the design.
+The proposers then rebut the chosen design and vote on each other's changes, and every change a majority passes is applied. A fresh verifier confirms that every design-level "How?" is answered and that no two parts of the design contradict each other. Gaps the verifier finds go back to the panel, which proposes fixes and votes on them. The user is asked only what agents cannot settle: their preferences, facts about their own setup, and permissions. A problem too large for one panel is split into components, each designed this way, and the components are then integrated and debated as a whole. The user gets the design.
 
 Runs keep no design history, so no past decisions, proposals or judgments carry over.
 
@@ -23,12 +23,18 @@ The run also reads any documentation-search server it can reach, such as a docse
 ## Ground rules
 
 - **Completeness is a gate; simplicity is only a tiebreak.** A design that is simple because it skips an in-scope requirement fails. It does not win.
+- **Agents decide; the user decides only what is theirs.** The panel and you settle anything evidence or argument can settle. A question goes to the user only when the answer is one of three kinds:
+  - their preference;
+  - a fact about their own setup that no source holds;
+  - their permission.
+
+  Each question names its kind.
 - **Not-addressed words.** The following count as "not addressed" anywhere they stand in for a mechanism:
   - "later", "TODO", "TBD", "as needed", "appropriately", "suitable"
   - "handle" with no mechanism named
   - a passive sentence with no actor
 - **Isolation.**
-  - Until Phase 6, proposers never see each other's output or your leanings.
+  - Until Phase 5, proposers never see each other's output or your leanings.
   - The verifier never sees the proposals.
   - Every subagent prompt states its allowed inputs, and the subagent gets nothing else.
 - **Allowed sources.**
@@ -40,7 +46,7 @@ The run also reads any documentation-search server it can reach, such as a docse
   - Only you write to the corpus.
   - Every line must be a fact about a public technology, with a public URL as its source.
   - Never write anything about the user's own code, systems, employer or project, and never write judgments.
-- **Working notes stay internal.** Step results and scores are your working notes. The user sees only the Checkpoint, any question a step allows, the Phase 6 debate files and tally, and what Deliver lists.
+- **Working notes stay internal.** Step results and scores are your working notes. The user sees only the Checkpoint, any question a step allows, the Phase 5 debate files and tally, repair votes, and what Deliver lists.
 - **No subagent tool.** If the session cannot launch subagents, play every role yourself:
   - write each proposal in full before starting the next;
   - verify last, working only from the verifier's listed inputs.
@@ -77,15 +83,20 @@ Mark each item **triggered**, or **N/A** with a reason.
 - cost runaway
 - silent wrong results
 
-### 3. Tier
+### 3. Size
 
-The tier is the highest that any signal in the table reaches. Any triggered can't-miss item forces at least M.
+Size weighs how much must be satisfied and how much must be built. The size is the highest that any signal in the table reaches. Any triggered can't-miss item forces at least M.
 
-| Signal | S | M | L |
-|---|---|---|---|
-| In-scope requirements, not counting `(checklist)` items | ≤5 | 6–12 | >12 |
-| New places state will live (expected) | 0–1 | 2–3 | >3 |
-| Reversibility | easy | costly | irreversible |
+| Signal | S | M | L | XL |
+|---|---|---|---|---|
+| In-scope requirements, not counting `(checklist)` items | ≤5 | 6–12 | 13–20 | >20 |
+| Subsystems the design must define | 1–2 | 3–4 | 5–6 | >6 |
+| New places state will live (expected) | 0–1 | 2–3 | 4–5 | >5 |
+| Reversibility | easy | costly | irreversible | no XL signal |
+
+**Counting subsystems.** Group the requirements by the part of the design that would own them, such as translation, data storage, visual feedback or user interface. Each group is one subsystem. A concern that every other part depends on counts as its own subsystem. Approval, logging and rollback are typical examples.
+
+Size XL runs Phase 2A, which splits the problem into components before any panel designs the whole.
 
 ## Phase 2: Evidence
 
@@ -222,22 +233,74 @@ When you add the returned lines to the packet, renumber them as E-ids, and rewri
 ### Checkpoint
 
 1. Add any requirements the evidence implies.
-2. Recompute the tier.
-3. Then, by tier:
-   - **M or L:** show requirements and scope, can't-miss list and tier. Wait for confirmation or correction. If no person is present (scheduled or unattended run), proceed and record the requirements as unconfirmed.
+2. Recompute the size.
+3. Then, by size:
+   - **M, L or XL:** show requirements and scope, can't-miss list, subsystem list, and size with the signal that set it. Wait for confirmation or correction. The user may change the size. If no person is present (scheduled or unattended run), proceed and record the requirements as unconfirmed.
    - **S:** state these in two or three lines and continue.
 
-After this point the requirement list changes only in Phase 4 Step 1.
+After this point the requirement list changes only in Phase 4 Step 1, through a `CHALLENGE I#` accepted in Phase 2A, or by a user answer.
+
+## Phase 2A: Decompose (size XL only)
+
+One panel cannot hold an XL problem, so it is split into components first. Each component gets a full run of Phases 3 to 6 at its own size, and an integration run then joins them. The cut decides what every later run inherits, so the panel proposes and debates it like any design.
+
+### Step 1: Propose cuts
+
+Launch an L-size panel with the Phase 3 composition rules and launch template. Replace the template's return sections with these:
+
+```
+Return at most {cap} words, in exactly these sections:
+1. Components: K# | responsibility | R-ids it owns | state it owns
+2. Contracts: K# -> K# | what crosses the seam (data, calls, events) | format | sync or async | which side owns it
+3. Cross-cutting components: the K#s every other component depends on (for example approval, logging or rollback), and why
+4. Order: which components must be designed first because others consume their contracts
+5. Why this cut: at most 3 sentences
+6. The seam most likely to break
+```
+
+Every in-scope requirement must be owned by exactly one component.
+
+### Step 2: Choose the cut
+
+1. **Gate.** Disqualify a cut that leaves an in-scope requirement unowned or owned twice.
+2. **Score.** Count 1 point per contract, 2 per pair of components with contracts in both directions, and 3 per state item that two components write. The lowest score wins. Ties go to fewer components, then to the earlier panel seat.
+3. **Debate.** Run Phase 5 on the winning cut. Proposers may change components, contracts and order.
+
+### Step 3: Contract sheet
+
+Write the debated cut as a contract sheet. It lists components with the requirements and state each owns, then contracts and order. Number each contract as a testable requirement, `I1..In`. Show the sheet to the user in your next message and continue without waiting. A correction from the user counts as a requirement change.
+
+### Step 4: Design each component
+
+Design the components in the sheet's order, cross-cutting components first. Components that consume nothing from each other may run in parallel. Each runs Phases 3 to 6 with these inputs:
+
+- **Requirements:** the R-ids it owns, plus every I-id it provides or consumes, all in scope.
+- **Size:** recomputed for the component alone. An XL component is decomposed again.
+- **Evidence:** the shared packet. New facts are appended under new E-ids, so every run sees them.
+- **Contracts:** read-only. A proposer that needs a contract changed writes `CHALLENGE I#: reason`. Accept it only by updating the sheet and re-verifying every component that consumes the contract.
+
+The component runs skip the Checkpoint wait, because their requirements come from the confirmed list.
+
+### Step 5: Integrate
+
+Run Phases 3 to 6 once more on the whole, at size L.
+
+- **Requirements:** every I-id, plus every original R-id traced to the component that owns it.
+- **Proposers:** they start from the component designs and may change only seams, shared state and order. Each returns the Phase 3 proposal format, naming parts as K#.C#.
+- **Verifier:** builds the full How-ledger for every I-id edge, and component rows only where an integration change touched them.
+
+The integrated design is the one delivered.
 
 ## Phase 3: Panel and proposals
 
 ### Panel size
 
-| Tier | Proposers | Word cap per proposal |
+| Size | Proposers | Word cap per proposal |
 |---|---|---|
 | S | 3 | 300 + 40 per in-scope requirement |
 | M | 4 | 500 + 40 per in-scope requirement |
 | L | 5 | 700 + 40 per in-scope requirement |
+| XL | Per component, at its own size, then L for integration (Phase 2A) | As for each run's size |
 
 ### Lenses
 
@@ -321,7 +384,7 @@ UNVERIFIED assumptions do not disqualify. They carry forward to Step 6.
 1. **Trace.** Cut every component that serves neither a requirement nor a can't-miss item, then re-run Step 2.
 2. **Can't-miss.** Eliminate a proposal that leaves any can't-miss item unmitigated. Items marked N/A at framing count too, when this design makes them relevant.
 
-### Step 4: Diversity check (M and L only, once)
+### Step 4: Diversity check (size M and larger, once)
 
 Run this step only when there are at least two survivors and all of them share one mechanism class. Launch one more proposer with the Clean-slate objective, evidence slice and model, plus a hard constraint forbidding that class. Run Steps 2 and 3 on its proposal.
 
@@ -356,8 +419,8 @@ Then work through these steps.
 
 1. For each unknown, write "if X then Pa wins; if Y then Pb wins". Keep only the unknowns that flip the winner. For a single leader, write "if X the leader holds; if Y the next survivor wins".
 2. Resolve researchable unknowns yourself, or with one research subagent using the research template. Re-check any proposer-found fact against its cited source, and add confirmed facts to the packet.
-3. Ask the user the rest: at most 3 questions, in one message.
-4. If no person is present, pick the lower score, using the Step 5 tiebreaks, and leave the unknown open.
+3. Ask the user only the unknowns that are theirs to answer (Ground rules), at most 3 questions in one message.
+4. Pick the lower score for every other unknown, using the Step 5 tiebreaks, and leave the unknown open. Phase 5 puts it before the panel. Do the same for the user's unknowns when no person is present.
 
 ### Step 7: Choose or synthesize
 
@@ -377,7 +440,7 @@ Then work through these steps.
 
 1. Start from the components whose coverage rows were sound, from any proposal.
 2. Cover the gaps.
-3. If you cannot cover a gap, ask the user (at most 3 questions). If no person is present, leave the gap open.
+3. If you cannot cover a gap, leave it open and mark it for Phase 5, where the panel proposes fixes. Ask the user only when the gap needs their answer (Ground rules), at most 3 questions. If no person is present, leave those gaps open.
 
 **Re-gate.** Run Steps 2 and 3 on the whole design before verifying.
 
@@ -385,97 +448,11 @@ Then work through these steps.
 2. If it still fails, fall back to the best unmerged survivor that passes. Fall back at most once per run.
 3. If none passes, continue with the design and keep the failures as open rows.
 
-## Phase 5: Verify
+## Phase 5: Debate
 
-**Who verifies.** The verifier is a fresh subagent: model `sonnet` at S and M, `opus` at L. The only exception is the no-subagent fallback in Ground rules. The verifier must never be the context that chose or merged the design.
+Run this phase at every size, right after Phase 4. Skip it only under the no-subagent fallback.
 
-**Allowed inputs, and nothing else:**
-
-- requirement list and scope;
-- can't-miss list;
-- final design (components, decisions, coverage);
-- evidence packet;
-- list of open unknowns, UNVERIFIED assumptions and unconfirmed claims.
-
-### How-ledger rules
-
-**Rows.** Write the following rows.
-
-- For each component the design introduces or changes, five rows:
-  1. How is it triggered?
-  2. Where do its inputs come from?
-  3. Where do its outputs and state go?
-  4. What happens when it fails?
-  5. How is it deployed or changed?
-- For each in-scope requirement, one row: how is it satisfied? Answer with a step trace through C-ids and D-ids.
-
-**What counts as answered.** An answer names who acts, what they do and what they act on. It also cites an E-id, C-id or D-id, or names a file path, library or command.
-
-A library or command citation only shows which tool is used. It is not evidence of how that tool behaves. A behavior claim needs an E-id that is not marked `unverified`.
-
-A row stays OPEN if it:
-
-- uses a not-addressed word; or
-- relies on any open unknown, UNVERIFIED assumption or unconfirmed claim.
-
-**Depth.**
-
-- Ask further only about things the design itself introduces.
-- Stop at existing verified components and at named standard tools.
-- Never go more than 3 levels below the requirement rows.
-
-**Scope boundary.**
-
-- Design scope covers triggers, inputs, outputs, state, failure behavior, deployment, and every interface between components.
-- A question about one component's internals that changes no interface and no can't-miss item is IMPLEMENTATION-DETAIL. List it; do not answer it.
-
-**Consistency.** On every interface edge, check that:
-
-- each data item has exactly one writer and one owner;
-- both ends agree on format, direction, and sync vs async;
-- no two assumptions, decisions or components contradict each other.
-
-**Can't-miss.** Re-check the whole design against every item on the list.
-
-### Verifier prompt
-
-Paste the How-ledger rules subsection where the template says `{How-ledger rules}`.
-
-```
-You are verifying a design you did not write. Allowed inputs: this message only; do not open any files or use any tools. Build its How-ledger using these rules:
-{How-ledger rules}
-Mark each row ANSWERED (with its citation), OPEN, OUT-OF-SCOPE (only if the requirement list marks it so), or IMPLEMENTATION-DETAIL (with a reason). Then check consistency on every interface edge, and re-check every can't-miss item.
-{requirements and scope, can't-miss list, design, evidence packet, open unknowns / UNVERIFIED assumptions / unconfirmed claims}
-Return: the ledger, every OPEN row, every contradiction, every can't-miss problem.
-```
-
-### Repair (at most 2 rounds)
-
-1. Fix the open rows, contradictions and can't-miss problems yourself.
-2. If a fix adds, removes or rewires a component, first run the Phase 4 Step 7 re-gate on the design.
-3. Send the updated design, marked with what changed, to a fresh verifier subagent with the same allowed inputs. It re-checks all of these:
-   - rows that were OPEN;
-   - reported contradictions and can't-miss problems;
-   - all rows of a changed component;
-   - requirement rows whose trace passes through a changed component or decision;
-   - interface edges that touch a changed component.
-4. After 2 rounds, ask the user about whatever is still open (at most 3 questions). Apply the answers as a third and final round, verified the same way. If no person is present, skip this round.
-5. If a re-gate falls back to a different survivor during repair, verification restarts from the beginning of Phase 5. The repair-round count does not reset.
-6. Anything still open after the last round stays open.
-
-### Done
-
-| Status | When it applies |
-|---|---|
-| **Complete** | Every row is ANSWERED, OUT-OF-SCOPE, or IMPLEMENTATION-DETAIL (listed), and the last verifier pass reported no open contradictions and no can't-miss problems. |
-| **Complete (single-context)** | The same, under the no-subagent fallback. |
-| **Incomplete** | Anything else. Never describe an incomplete design as complete. |
-
-## Phase 6: Debate
-
-Run this phase at tier L once Phase 5 is done, and at M when the user asks for it. Skip it under the no-subagent fallback.
-
-A verifier checks the design against the requirements. The proposers whose designs lost know the alternatives in detail, and they find simplifications and missed failure paths that a requirement check does not look for. In this phase they propose changes to the chosen design, vote on each other's changes, and argue with each item's authors before a final vote.
+Rebuttal between independent designers is the core of the method, as it is in a differential diagnosis. The proposers whose designs lost know the alternatives in detail, and they find simplifications and missed failure paths that a requirement check does not look for. In this phase they propose changes to the chosen design, vote on each other's changes, and argue with each item's authors before a final vote. Phase 6 then verifies the debated design and sends what it finds back to this panel.
 
 | Role | Does | Never |
 |---|---|---|
@@ -550,15 +527,106 @@ An item passes when more than half the panel accepts it. When both forms of a sp
 
 ### Step 6: Apply
 
-Show the user, in one message:
+Apply every passed item, with its Step 5 fix, then run the Phase 4 Step 7 re-gate. The panel's vote is the decision, so nothing waits for the user. Record each struck or withdrawn item with its reason.
 
-- passed items, as a table of Item, Votes and Change;
-- fixes from Step 5;
-- struck and withdrawn items, each with its reason.
+The user sees the tally with the design at Deliver: passed items as a table of Item, Votes and Change, the Step 5 fixes, and the struck and withdrawn items. The user may reverse any applied item. A reversal counts as a requirement change, and the reversed design is verified as Phase 6 verifies any change.
 
-Apply only what the user approves. If no person is present, apply nothing, and deliver the tally beside the design as Phase 5 left it.
+Then go to Phase 6.
 
-After applying the approved items, run the Phase 4 Step 7 re-gate. Then verify the result as one more Phase 5 repair round, which does not count against the limit of 2.
+## Phase 6: Verify
+
+**Who verifies.** The verifier is a fresh subagent: model `sonnet` at S and M, `opus` at L and for an integration run. The only exception is the no-subagent fallback in Ground rules. The verifier must never be the context that chose or merged the design.
+
+**Allowed inputs, and nothing else:**
+
+- requirement list and scope;
+- can't-miss list;
+- final design (components, decisions, coverage);
+- evidence packet;
+- list of open unknowns, UNVERIFIED assumptions and unconfirmed claims.
+
+### How-ledger rules
+
+**Rows.** Write the following rows.
+
+- For each component the design introduces or changes, five rows:
+  1. How is it triggered?
+  2. Where do its inputs come from?
+  3. Where do its outputs and state go?
+  4. What happens when it fails?
+  5. How is it deployed or changed?
+- For each in-scope requirement, one row: how is it satisfied? Answer with a step trace through C-ids and D-ids.
+
+**What counts as answered.** An answer names who acts, what they do and what they act on. It also cites an E-id, C-id or D-id, or names a file path, library or command.
+
+A library or command citation only shows which tool is used. It is not evidence of how that tool behaves. A behavior claim needs an E-id that is not marked `unverified`.
+
+A row stays OPEN if it:
+
+- uses a not-addressed word; or
+- relies on any open unknown, UNVERIFIED assumption or unconfirmed claim.
+
+**Depth.**
+
+- Ask further only about things the design itself introduces.
+- Stop at existing verified components and at named standard tools.
+- Never go more than 3 levels below the requirement rows.
+
+**Scope boundary.**
+
+- Design scope covers triggers, inputs, outputs, state, failure behavior, deployment, and every interface between components.
+- A question about one component's internals that changes no interface and no can't-miss item is IMPLEMENTATION-DETAIL. List it; do not answer it.
+
+**Consistency.** On every interface edge, check that:
+
+- each data item has exactly one writer and one owner;
+- both ends agree on format, direction, and sync vs async;
+- no two assumptions, decisions or components contradict each other.
+
+**Can't-miss.** Re-check the whole design against every item on the list.
+
+### Verifier prompt
+
+Paste the How-ledger rules subsection where the template says `{How-ledger rules}`.
+
+```
+You are verifying a design you did not write. Allowed inputs: this message only; do not open any files or use any tools. Build its How-ledger using these rules:
+{How-ledger rules}
+Mark each row ANSWERED (with its citation), OPEN, OUT-OF-SCOPE (only if the requirement list marks it so), or IMPLEMENTATION-DETAIL (with a reason). Then check consistency on every interface edge, and re-check every can't-miss item.
+{requirements and scope, can't-miss list, design, evidence packet, open unknowns / UNVERIFIED assumptions / unconfirmed claims}
+Return: the ledger, every OPEN row, every contradiction, every can't-miss problem.
+```
+
+### Repair by the panel (at most 2 rounds)
+
+The debate panel repairs the design, not you alone.
+
+1. **Items.** Turn each OPEN row, contradiction and can't-miss problem into a repair item, V1, V2 and so on, quoting the verifier's reason. Fix an item yourself only when the fix changes no mechanism, as with a rename, a missing citation, or wording that replaces a not-addressed word. Record each such fix.
+2. **Answers.** Send the remaining items to the Phase 5 panel, with the same inputs as in Phase 5. Each proposer answers every item with one of these:
+   - a fix, naming the components it touches, with evidence;
+   - `NEEDS-USER: <question>`, naming its kind (preference, setup fact or permission);
+   - `ACCEPT-OPEN: <reason>`, when the item can stay open without leaving any requirement uncovered.
+3. **Vote.** Merge the answers per item into `repair-<round>.md`, one row per item, and send it back. Each proposer votes ACCEPT or REJECT on each fix with a one-line reason, as in Phase 5 Step 4. A fix passes with more than half the panel. Run the Phase 5 Step 5 checks on the passed fixes.
+4. **User questions.** Ask the NEEDS-USER items that a majority raised, or that no passed fix answers. Send them in one message, at most 3, each naming its kind. If no person is present, leave them open.
+5. **Apply.** Apply the passed fixes and the user's answers. If a fix adds, removes or rewires a component, run the Phase 4 Step 7 re-gate first.
+6. **Re-verify.** Send the updated design, marked with what changed, to a fresh verifier subagent with the same allowed inputs. It re-checks all of these:
+   - rows that were OPEN;
+   - reported contradictions and can't-miss problems;
+   - all rows of a changed component;
+   - requirement rows whose trace passes through a changed component or decision;
+   - interface edges that touch a changed component.
+7. **Limit.** Anything still open after 2 rounds stays open.
+8. **Fallback.** If a re-gate falls back to a different survivor during repair, run Phase 5 on that survivor, then restart verification. The repair-round count does not reset.
+
+Under the no-subagent fallback, play the panel yourself in each repair step, and say so in Deliver.
+
+### Done
+
+| Status | When it applies |
+|---|---|
+| **Complete** | Every row is ANSWERED, OUT-OF-SCOPE, or IMPLEMENTATION-DETAIL (listed), and the last verifier pass reported no open contradictions and no can't-miss problems. |
+| **Complete (single-context)** | The same, under the no-subagent fallback. |
+| **Incomplete** | Anything else. Never describe an incomplete design as complete. |
 
 ## Deliver
 
@@ -579,8 +647,9 @@ Include:
    - any decisive gate or can't-miss outcome;
    - one line on what would have to be true for the runner-up to win.
 5. **Panel notes:** mention a single-model panel here if that happened.
-6. **Debate,** when Phase 6 ran: its folder, applied items with their votes, and items struck, withdrawn or left unapproved.
-7. **Corpus:**
+6. **Debate and repair:** debate folder, applied items with their votes, struck or withdrawn items with reasons, and each repair round's votes. Say that the user may reverse any applied item.
+7. **Decomposition,** at size XL: the contract sheet, each component's status, and the integration status. The overall status is the lowest of these.
+8. **Corpus:**
    - If the corpus directory was temporary, send the domain files that changed this run, and say that attaching them next time carries the knowledge forward.
    - If a named corpus server was the corpus, report each add as queued, done or failed. If the server was named but unreachable, say so.
    - List the lines of any write that failed, for the user to add.
