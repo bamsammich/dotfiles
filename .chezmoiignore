@@ -10,6 +10,8 @@ key.txt.age
 .config/powershell/**
 .config/zed/**
 .pwsh/**
+Library
+Library/**
 {{ end }}
 
 {{/* ===== macOS: run_onchange_after_write-ssh-key.sh writes the key passphrase-protected ===== */}}

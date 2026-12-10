@@ -1,0 +1,15 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /*
+Adds the Alpaca MCP server to Claude Desktop's config and leaves every other
+entry in the file as it is. chezmoi reads the Alpaca paper keys from 1Password
+at apply time, so this repo holds only op:// references, never the keys.
+*/ -}}
+{{- $uvx := lookPath "uvx" -}}
+{{- if not $uvx -}}{{- fail "uvx is not on PATH; install uv before applying" -}}{{- end -}}
+{{- $config := dict -}}
+{{- if .chezmoi.stdin -}}{{- $config = fromJson .chezmoi.stdin -}}{{- end -}}
+{{- $env := dict "ALPACA_PAPER_TRADE" "true" "ALPACA_TOOLSETS" "account,trading,assets,stock-data,news,corporate-actions" -}}
+{{- $env = set $env "ALPACA_API_KEY" (onepasswordRead "op://homelab-external/Trading/broker_api_key") -}}
+{{- $env = set $env "ALPACA_SECRET_KEY" (onepasswordRead "op://homelab-external/Trading/broker_secret_key") -}}
+{{- $alpaca := dict "command" $uvx "args" (list "alpaca-mcp-server") "env" $env -}}
+{{- $config | setValueAtPath "mcpServers.alpaca" $alpaca | toPrettyJson }}
