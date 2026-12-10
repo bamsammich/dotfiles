@@ -40,7 +40,7 @@ Proposals, research and design options are not reviewed this way. Present
 them in the session, as artifacts where the choice is visual, and give a
 recommendation. Only the option I pick gets a branch and a draft PR.
 
-## Search before building
+## Search before building or deciding
 
 Look for an existing tool before writing a new one. Apps, libraries, scripts
 and infrastructure all count. Search the web, package registries and
@@ -52,6 +52,19 @@ requirement I have stated out loud. Name the gap that justified building.
 The failure mode is a weekend spent rebuilding something that shipped years
 ago. A five-minute search costs less than the maintenance I inherit from
 anything you write.
+
+Search the same way before recommending how something should behave or be
+built. Searching is the default. Skip it only when no respected project could
+have faced the same decision, and say so when you skip. Scale the search to
+the decision, from a quick check for a small choice to a sources table for a
+design. Look at two to four products, libraries or tools that are respected,
+actively maintained and widely used, plus the spec if one governs the
+behavior. Blog posts, forum answers and small projects don't qualify. For
+each source, give its pattern, the reason it chose it, and whether that
+reason holds for us. Copying a pattern without its reason is cargo culting,
+and dropping our own precedent without finding its reason ignores
+Chesterton's fence. Put the sources table before the recommendation, and when
+the choice is visual, draw every pattern from the table.
 
 ## Habits that apply in every project
 
