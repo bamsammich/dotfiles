@@ -73,6 +73,22 @@ everywhere.
   report done, and say which items are partial.
 - **A cut idea leaves the docs.** Delete it rather than keeping a section that
   explains why it was cut. The reason goes in memory.
+- **Check that an edge case can happen before designing for it.** Read the
+  code paths that would create it first, and offer options only if it can.
+- **Apply stated principles path by path.** Make each principle a column and
+  each affected path a row, then decide only the rows that fail.
+- **Reuse a guard that already fails closed** before adding a branch for a
+  rare case.
+- **Measure a hole's reach before ranking it.** Ask what a caller can read
+  through it that it could not read already.
+- **Trace the callers a fix breaks before briefing an agent**, and name them
+  in the brief.
+- **Quote a principle exactly when it drives a design, and drop a
+  superseded option outright** instead of keeping it as a fallback.
+- **Check whether a cost can be designed away.** Before presenting an option's
+  cost as fixed, ask what the caller already knows that the callee is guessing
+  at. If a parameter or another seam removes the cost, offer it as part of the
+  option.
 
 (task-observer activation block — template of v3.13.0)
 Before the first tool call of any session, the first turn after a
