@@ -23,9 +23,12 @@
 {{-   $keys = append $keys (dict "file" "id" "vault" "Private" "item" "SSH Key" "account" .onepassword.account) -}}
 {{- end -}}
 {{- range .git_identities -}}
+{{-   if not (regexMatch "^[A-Za-z0-9_-]+$" .name) -}}
+{{-     fail (printf "git_identities: name %q may hold only letters, digits, _ and -" .name) -}}
+{{-   end -}}
 {{-   if hasKey . "onepassword" -}}
 {{-     $ref := splitList "/" (trimPrefix "op://" .onepassword.item) -}}
-{{-     $keys = append $keys (dict "file" (printf "id_%s" .name) "vault" (index $ref 0) "item" (index $ref 1) "account" .onepassword.account) -}}
+{{-     $keys = append $keys (dict "file" (printf "id_%s" .name) "vault" (index $ref 0) "item" (index $ref 1) "account" (get .onepassword "account" | default "")) -}}
 {{-   end -}}
 {{- end -}}
 #!/bin/sh
@@ -97,7 +100,14 @@ cat > "${HOME}/.config/git/identities/{{ .name }}" <<'EOF'
 [user]
 	email = {{ .email | quote }}
 {{- if hasKey . "onepassword" }}
-	signingKey = {{ onepasswordRead (printf "%s/public key" .onepassword.item) .onepassword.account | trim | quote }}
+{{-   $account := get .onepassword "account" | default "" }}
+{{-   $public := "" }}
+{{-   if $account }}
+{{-     $public = onepasswordRead (printf "%s/public key" .onepassword.item) $account }}
+{{-   else }}
+{{-     $public = onepasswordRead (printf "%s/public key" .onepassword.item) }}
+{{-   end }}
+	signingKey = {{ $public | trim | quote }}
 [core]
 	sshCommand = "ssh -i ~/.ssh/id_{{ .name }} -o IdentitiesOnly=yes"
 {{- end }}
