@@ -38,6 +38,7 @@ data:
   bashrc_snippet: {{ get . "bashrc_snippet" | default "" | toJson }}
   gitconfig_snippet: {{ get . "gitconfig_snippet" | default "" | toJson }}
   git_identities: {{ get . "git_identities" | default list | toJson }}
+  ssh: {{ get . "ssh" | default dict | toJson }}
   homebrew: {{ get . "homebrew" | default (dict "brews" (list) "casks" (list) "taps" (list) "mas" (list)) | toJson }}
   pacman: {{ get . "pacman" | default $emptyPackages | toJson }}
   aur: {{ get . "aur" | default $emptyPackages | toJson }}
