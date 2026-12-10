@@ -649,7 +649,7 @@ Include:
 5. **Panel notes:** mention a single-model panel here if that happened.
 6. **Debate and repair:** debate folder, applied items with their votes, struck or withdrawn items with reasons, and each repair round's votes. Say that the user may reverse any applied item.
 7. **Decomposition,** at size XL: the contract sheet, each component's status, and the integration status. The overall status is the lowest of these.
-7. **Corpus:**
+8. **Corpus:**
    - If the corpus directory was temporary, send the domain files that changed this run, and say that attaching them next time carries the knowledge forward.
    - If a named corpus server was the corpus, report each add as queued, done or failed. If the server was named but unreachable, say so.
    - List the lines of any write that failed, for the user to add.
