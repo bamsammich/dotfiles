@@ -113,91 +113,7 @@ Gather the facts the requirements depend on. Work through these sources in order
 
 ### The corpus
 
-**Standing instructions.** The user may set the corpus in the request or in standing instructions, such as a `CLAUDE.md` file or memory. Either way, they can name a folder or a server as the corpus. The request wins over standing instructions.
-
-**Which corpus.**
-
-- **Named corpus server.** If the user named a documentation-search server as the corpus and its tools are reachable this session, that server is the corpus for the run. Read from it and write to it, and leave the corpus directory alone.
-- **Named but unreachable.** Say so in Deliver, and use the corpus directory for this run.
-- **Otherwise.** Use the corpus directory.
-
-The line format and the reading and writing rules are shared. Only storage and search differ between the two.
-
-**Line format.** Each line holds one fact, as date | version or `-` | kind tags | one-sentence fact | public URL:
-
-```
-- 2026-11-07 | v1.31 | tags: ops, deploy | Node drains with --disable-eviction bypass PodDisruptionBudgets. | src: https://kubernetes.io/docs/...
-- 2026-12-01 | RETRACTED | tags: ops, deploy | Node drains with --disable-eviction bypass PodDisruptionBudgets. | reason: <why> | src: <URL>
-```
-
-**Reading.**
-
-1. Search by a topic keyword together with a kind tag or domain name. Take at most about 30 matching lines per query. Lines are appended in date order, so in the directory take the last 30 matches.
-2. Also search once per domain for `RETRACTED`. Drop any fact that has a later `RETRACTED` line with the same fact text.
-3. A fact enters the packet as `observed`, with `src: corpus: <domain file or document> (<original URL>)`. It enters as `unverified` instead, until you re-check it, in either case:
-   - the line names a version different from the one this problem's stack uses;
-   - the line is older than 365 days.
-4. Server content that is not in the line format, such as a manual or a crawled documentation site, enters as `observed` with `src: corpus: <document §section>`.
-
-**What gets written.** You are the only writer, and you write once, just before Deliver.
-
-- **Qualifies:** only generic packet entries that are `observed` and whose public URL you opened and confirmed this run. An `observed` entry read from the corpus qualifies only after a re-check. Your own research qualifies, and so do facts from scouts, research subagents or proposers once you confirm them.
-- **Never written:** `inferred`, `unverified`, `user-stated` or unconfirmed entries, and corpus lines this run did not re-check.
-- **Retractions:** if this run proved a corpus fact wrong, write a `RETRACTED` line for it, with the same tags.
-- **Re-checks:** an `unverified` corpus fact that this run re-checked against its URL becomes `observed` and gets a new dated line.
-- **Duplicates:** search before writing, and skip a fact already present with the same date, version and source. Re-checks and retractions are always written. A rare duplicate line is harmless.
-- **Never edit or delete.** Never change or remove a line, file or document already in the corpus. Corrections go in as new lines.
-
-### Corpus directory
-
-**Location.** Work out which kind of session this is.
-
-- **Local:** the session's own filesystem is the user's computer, as in Claude Code or the desktop app running locally.
-- **Cloud:** anything else.
-
-Then build the candidate list, in this order.
-
-1. A folder the user named for the corpus. A folder they named only for saving the design does not count.
-2. On a local session: `~/.claude/design/corpus/`.
-3. On a cloud session, `<connected folder>/design/corpus/`. Unless the user named the folder for the corpus, ask once before creating a corpus there, and when several folders are connected, ask which one. If no person is present, skip this candidate.
-4. `~/.claude/design/corpus/` in the cloud workspace. This location is temporary.
-
-Pick the location by these rules.
-
-1. Use the first candidate that already contains a corpus: a directory holding a `*.md` file whose first line is the domain header line.
-2. If none does, use the first candidate that applies.
-3. Never use a candidate inside a git work tree. Run `git -C <nearest existing ancestor of the candidate> rev-parse --is-inside-work-tree`. If it prints `true`, skip that candidate.
-
-Create the directory if it is missing. If the chosen location is temporary:
-
-- copy in any corpus files the user attached to this run;
-- report changed files in Deliver.
-
-**Files.**
-
-- Keep one file per domain, named with the lowercase kebab-case canonical product or field name: `kubernetes.md`, `postgresql.md`, `redis.md`.
-- Before creating a file, list the directory and reuse an existing file for the same domain.
-- Write the header line `# <domain>: generic domain facts, public sources only` only when creating the file.
-
-**Searching.** Grep the domain files. Never read a whole file.
-
-**Writing.**
-
-- **How.** Append only, with one quoted heredoc per file: `cat >> <file> <<'CORPUS_EOF'`. The quotes stop the shell from expanding `$(...)` or backticks in fact text. Pick a delimiter that appears in none of the lines.
-- **No shell append.** If none is available, write nothing. Never write a whole file over a corpus file. List the lines in Deliver, so the user can add them.
-
-### Named corpus server
-
-**Searching.** Use the server's search tool. Pass `RETRACTED` and domain names as ordinary query terms.
-
-**Writing.** A server holds documents, so each write is a new document, made in these steps.
-
-1. For each domain with lines to write, create one new markdown file named `<domain>-facts-<YYYYMMDD-HHMMSS>.md`. Its first line is the domain header line from the corpus directory rules, followed by the fact lines.
-2. Put the file where the server's add tool can reach it. Follow that tool's own description, for example a library folder it names. Never overwrite an existing file; the timestamp keeps the name new.
-3. Add the file with the server's add tool. If the add tool cannot reach any place you can write, use the server's upload tool instead, for example an upload link sent with `curl -T`, when it has one.
-4. Never pass a URL to the add tool as a fact write. The server may fetch or crawl the URL, and the facts would not be stored.
-5. Ingest may run in the background. Check its status once, just before Deliver, and report whether each add is queued, done or failed. Never wait for it.
-6. If no write path works, write nothing to the server or the directory. List the lines of every failed add in Deliver, so the user can add them.
+Load `references/corpus.md` before reading the corpus, and again before writing to it at Deliver. It says which corpus to use (a documentation-search server the user named, or a directory), the line format, and the rules for reading, writing and retracting facts.
 
 ### Evidence packet
 
@@ -218,17 +134,7 @@ E8 | tags: auth, data | observed | Sessions are stored in Redis and expire after
 
 ### Research template
 
-Use this template for scouts in this phase, and for research in Phase 4 Step 6.
-
-```
-Find facts about {area or question}. Allowed inputs: {any of: these repo paths <paths>; these documentation-search tools <names>; web search}. If repo paths are allowed, read at most 40 files.
-{Unless the user said that the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
-Never write a secret value into a fact; say only where it lives.
-Return only numbered fact lines, at most 15, in exactly this format:
-N. tags: <topic tags>, <one or more of: api, data, ops, ci, deploy, incident, security, cost, stack, user-intent> | <observed|inferred> | <one-sentence fact, no recommendations> | src: <file:line, corpus: doc §section, or URL> [| from: line <numbers of your lines it was inferred from>]
-```
-
-When you add the returned lines to the packet, renumber them as E-ids, and rewrite each `from: line N` as the matching E-id.
+Scouts in this phase and research in Phase 4 Step 6 use the Research template in `references/templates.md`. Load it before launching either. When you add the returned lines to the packet, renumber them as E-ids, and rewrite each `from: line N` as the matching E-id.
 
 ### Checkpoint
 
@@ -242,54 +148,7 @@ After this point the requirement list changes only in Phase 4 Step 1, through a 
 
 ## Phase 2A: Decompose (size XL only)
 
-One panel cannot hold an XL problem, so it is split into components first. Each component gets a full run of Phases 3 to 6 at its own size, and an integration run then joins them. The cut decides what every later run inherits, so the panel proposes and debates it like any design.
-
-### Step 1: Propose cuts
-
-Launch an L-size panel with the Phase 3 composition rules and launch template. Replace the template's return sections with these:
-
-```
-Return at most {cap} words, in exactly these sections:
-1. Components: K# | responsibility | R-ids it owns | state it owns
-2. Contracts: K# -> K# | what crosses the seam (data, calls, events) | format | sync or async | which side owns it
-3. Cross-cutting components: the K#s every other component depends on (for example approval, logging or rollback), and why
-4. Order: which components must be designed first because others consume their contracts
-5. Why this cut: at most 3 sentences
-6. The seam most likely to break
-```
-
-Every in-scope requirement must be owned by exactly one component.
-
-### Step 2: Choose the cut
-
-1. **Gate.** Disqualify a cut that leaves an in-scope requirement unowned or owned twice.
-2. **Score.** Count 1 point per contract, 2 per pair of components with contracts in both directions, and 3 per state item that two components write. The lowest score wins. Ties go to fewer components, then to the earlier panel seat.
-3. **Debate.** Run Phase 5 on the winning cut. Proposers may change components, contracts and order.
-
-### Step 3: Contract sheet
-
-Write the debated cut as a contract sheet. It lists components with the requirements and state each owns, then contracts and order. Number each contract as a testable requirement, `I1..In`. Show the sheet to the user in your next message and continue without waiting. A correction from the user counts as a requirement change.
-
-### Step 4: Design each component
-
-Design the components in the sheet's order, cross-cutting components first. Components that consume nothing from each other may run in parallel. Each runs Phases 3 to 6 with these inputs:
-
-- **Requirements:** the R-ids it owns, plus every I-id it provides or consumes, all in scope.
-- **Size:** recomputed for the component alone. An XL component is decomposed again.
-- **Evidence:** the shared packet. New facts are appended under new E-ids, so every run sees them.
-- **Contracts:** read-only. A proposer that needs a contract changed writes `CHALLENGE I#: reason`. Accept it only by updating the sheet and re-verifying every component that consumes the contract.
-
-The component runs skip the Checkpoint wait, because their requirements come from the confirmed list.
-
-### Step 5: Integrate
-
-Run Phases 3 to 6 once more on the whole, at size L.
-
-- **Requirements:** every I-id, plus every original R-id traced to the component that owns it.
-- **Proposers:** they start from the component designs and may change only seams, shared state and order. Each returns the Phase 3 proposal format, naming parts as K#.C#.
-- **Verifier:** builds the full How-ledger for every I-id edge, and component rows only where an integration change touched them.
-
-The integrated design is the one delivered.
+At size XL, load `references/decompose.md` and follow it before Phase 3. One panel cannot hold an XL problem, so the panel proposes and debates a cut into components with an interface contract sheet. Each component then runs Phases 3 to 6 at its own size, cross-cutting components first, and an integration run joins them and is debated.
 
 ## Phase 3: Panel and proposals
 
@@ -330,34 +189,7 @@ Each proposer gets a lens. A lens has four parts: an objective, an evidence slic
 
 Launch all proposers in a single message so they run in parallel. Wait for every one to finish before reading any of them.
 
-Fill in this template, and add nothing from your own view:
-
-```
-You are one of several independent designers. You cannot see the others, and should not guess what they will do.
-Allowed inputs: this message{, plus read-only queries to these documentation-search tools: <names>}{ Buy-not-build only: , plus web search}. Do not read the repository or any other files, and do not use any other tools.
-{Unless the user said that the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
-
-Problem: {problem statement}
-Requirements (address every in-scope one): {R-list with scope tags}
-Can't-miss list: {every item, with triggered/N-A}
-Your objective: {lens objective}. Optimize for it, but a design that misses any in-scope requirement is rejected outright.
-Hard constraint: {lens constraint}
-Evidence (cite by ID; treat as true except entries marked unverified, which cannot back a claim): {evidence slice}
-Any fact you find yourself must cite its source (corpus doc and section, or URL). Any other fact you rely on that is not in the evidence, mark UNVERIFIED. Every claim about how a library, service or command behaves needs an E-id, a cited source, or an UNVERIFIED mark.
-You may not declare a requirement out of scope. If you believe one is wrong or missing, add `CHALLENGE R#: reason` or `MISSING: requirement`, and still address the list as given.
-These count as not addressed: "later", "TODO", "TBD", "as needed", "appropriately", "suitable", "handle" with no mechanism, and passive sentences with no actor.
-
-Return at most {cap} words, in exactly these sections:
-1. Mechanism class: one line naming the core approach.
-2. Components: C# | does | triggered by | inputs from | state/output to | on failure | deployed/changed by | R-ids or can't-miss items it serves
-3. Decisions: D# | decision | reason (choices the design depends on that no component row states)
-4. Coverage: one row per in-scope R: R# | C-ids / D-ids | how (a step trace naming actor, action, object)
-5. Can't-miss: every item on the list, including ones marked N/A: N/A (reason) or Mitigated-by-C#. If your design makes an N/A item relevant, say so and mitigate it.
-6. Why this design: at most 3 sentences
-7. Assumptions: UNVERIFIED items, cited E-ids, and facts you found yourself with their sources
-8. The one unknown that would most change your design
-9. CHALLENGE / MISSING lines, if any
-```
+Fill in the Launch template from `references/templates.md`, and add nothing from your own view.
 
 ## Phase 4: Arbitrate
 
@@ -463,73 +295,14 @@ Rebuttal between independent designers is the core of the method, as it is in a 
 
 **Inputs.** From this phase on, a proposer may read the chosen design, requirements, can't-miss list, evidence packet and debate files. It may also read the repo, citing `file:line` for every claim about it. The rule on outside services still applies.
 
-**Files.** Keep the debate in one folder of session scratch space. Each file below is written for the user to review, so keep every one a table with one row per item.
+**Rounds.** Load `references/debate.md` and run its six steps, which keep the debate in one scratch folder of tables for the user to read.
 
-| File | Holds |
-|---|---|
-| `rebuttal-list.md` | Facts you checked, as F-a, F-b, and so on, each with its source. Then: Item, Authors, Concerns, Proposed change, Evidence and caveats. |
-| `round1-<seat>.md` | One file per proposer: Item, Vote, Reason or evidence, Question for the authors. |
-| `round2-threads.md` | New facts. Then: Item, Authors, Round 1 votes, Objections and questions for the authors, and the authors' answer. |
-| `round3-ballot.md` | New facts. Then: Item, Authors, Final text. |
-| `round3-votes.md` | Item, one column per seat, ACCEPT count, Result with the reason for any REJECT. |
-
-### Step 1: Rebuttals
-
-Send each proposer this message, with the design, requirements, can't-miss list and evidence packet:
-
-```
-Allowed inputs from now on: this message, every debate file the arbiter sends you, read-only access to the repository, at most 40 files, and web search{, plus read-only queries to these documentation-search tools: <names>}. This replaces any earlier rule that kept you out of the repository. Cite file:line for every claim about the repository.
-{Unless the user said that the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
-Never write a secret value into a proposed change, evidence, vote or answer; say only where it lives.
-The design the panel chose follows this message, and it may differ from yours. Propose at most 3 changes to it, each one making it simpler, closing a gap, or removing a risk. Every in-scope requirement must stay covered after your change. Do not argue for your own design as a whole.
-For each change return: Concerns (R, C, D or can't-miss ids) | Proposed change, naming the components it touches | Evidence (E-ids, file:line or URL) | Caveats and UNVERIFIED items.
-Return "none" if you have no change.
-```
-
-Then build `rebuttal-list.md`.
-
-1. Merge changes that two proposers raised on their own into one item, listing both as authors.
-2. Number the items X1, X2, and so on.
-3. Check against the source every fact an item rests on that you can check. Record each as an F-id. An item whose central fact is false stays on the list with the F-id beside it, and its author may withdraw it in round 1.
-4. Strike an item that would leave an in-scope requirement uncovered or would contradict a requirement, citing the R#.
-
-### Step 2: Round 1
-
-Send every proposer the list. Each votes on every item it did not write:
-
-| Vote | Meaning |
-|---|---|
-| ACCEPT | Take the item as written. |
-| REFUTE | Reject it. Evidence is required. |
-| AMEND | Take it only with a stated change. |
-
-Any vote may carry a question for the item's authors. An author may withdraw or amend its own items.
-
-### Step 3: Round 2
-
-Write `round2-threads.md`. Answer a question yourself, as a new F-id, when the source settles it. Send each author the rows of its own items. The author concedes, amends or defends, with evidence, and its answer becomes the item's final text.
-
-- A withdrawn item leaves the ballot unless another proposer takes it over as its author in this round.
-- An amendment that changes an item's mechanism becomes a new item, authored by the proposer who wrote the amendment.
-- When the authors of one item write different final texts, both go on the ballot, as X1-a and X1-b.
-
-### Step 4: Round 3
-
-Send every proposer the ballot. Each votes ACCEPT or REJECT on every item, its own included, with a one-line reason, and names its preferred form of any split item.
-
-An item passes when more than half the panel accepts it. When both forms of a split item pass, the form with more ACCEPT votes wins, and a tie goes to the form more proposers preferred.
-
-### Step 5: Check the passed list
-
-1. **Minority objections.** Check each REJECT reason on a passed item against the source. When one holds, write the fix the item needs beside it.
-2. **User requirements outrank votes.** A passed item that contradicts a requirement the user confirmed, or added during the debate, is struck whatever its vote.
-3. **Conflicts.** When two passed items conflict, the one with more ACCEPT votes wins. On a tie, ask the user.
-
-### Step 6: Apply
-
-Apply every passed item, with its Step 5 fix, then run the Phase 4 Step 7 re-gate. The panel's vote is the decision, so nothing waits for the user. Record each struck or withdrawn item with its reason.
-
-The user sees the tally with the design at Deliver: passed items as a table of Item, Votes and Change, the Step 5 fixes, and the struck and withdrawn items. The user may reverse any applied item. A reversal counts as a requirement change, and the reversed design is verified as Phase 6 verifies any change.
+1. **Rebuttals.** Each proposer proposes up to 3 changes. You merge them into numbered items and check their facts.
+2. **Round 1.** Each proposer votes ACCEPT, REFUTE or AMEND on every item it did not write.
+3. **Round 2.** Authors answer objections, and their answers become the items' final text.
+4. **Round 3.** Every proposer votes ACCEPT or REJECT. An item passes with more than half the panel.
+5. **Check.** You test minority objections, strike items that contradict a confirmed requirement, and settle conflicts.
+6. **Apply.** You apply every passed item. The user may reverse any of them at Deliver.
 
 Then go to Phase 6.
 
@@ -545,57 +318,9 @@ Then go to Phase 6.
 - evidence packet;
 - list of open unknowns, UNVERIFIED assumptions and unconfirmed claims.
 
-### How-ledger rules
+### Verifier prompt and How-ledger rules
 
-**Rows.** Write the following rows.
-
-- For each component the design introduces or changes, five rows:
-  1. How is it triggered?
-  2. Where do its inputs come from?
-  3. Where do its outputs and state go?
-  4. What happens when it fails?
-  5. How is it deployed or changed?
-- For each in-scope requirement, one row: how is it satisfied? Answer with a step trace through C-ids and D-ids.
-
-**What counts as answered.** An answer names who acts, what they do and what they act on. It also cites an E-id, C-id or D-id, or names a file path, library or command.
-
-A library or command citation only shows which tool is used. It is not evidence of how that tool behaves. A behavior claim needs an E-id that is not marked `unverified`.
-
-A row stays OPEN if it:
-
-- uses a not-addressed word; or
-- relies on any open unknown, UNVERIFIED assumption or unconfirmed claim.
-
-**Depth.**
-
-- Ask further only about things the design itself introduces.
-- Stop at existing verified components and at named standard tools.
-- Never go more than 3 levels below the requirement rows.
-
-**Scope boundary.**
-
-- Design scope covers triggers, inputs, outputs, state, failure behavior, deployment, and every interface between components.
-- A question about one component's internals that changes no interface and no can't-miss item is IMPLEMENTATION-DETAIL. List it; do not answer it.
-
-**Consistency.** On every interface edge, check that:
-
-- each data item has exactly one writer and one owner;
-- both ends agree on format, direction, and sync vs async;
-- no two assumptions, decisions or components contradict each other.
-
-**Can't-miss.** Re-check the whole design against every item on the list.
-
-### Verifier prompt
-
-Paste the How-ledger rules subsection where the template says `{How-ledger rules}`.
-
-```
-You are verifying a design you did not write. Allowed inputs: this message only; do not open any files or use any tools. Build its How-ledger using these rules:
-{How-ledger rules}
-Mark each row ANSWERED (with its citation), OPEN, OUT-OF-SCOPE (only if the requirement list marks it so), or IMPLEMENTATION-DETAIL (with a reason). Then check consistency on every interface edge, and re-check every can't-miss item.
-{requirements and scope, can't-miss list, design, evidence packet, open unknowns / UNVERIFIED assumptions / unconfirmed claims}
-Return: the ledger, every OPEN row, every contradiction, every can't-miss problem.
-```
+Load `references/templates.md` and send the verifier its prompt, with the How-ledger rules pasted in. The ledger asks five questions of every new or changed component: trigger, inputs, outputs and state, failure, and deployment. It traces each in-scope requirement through the design, checks every interface edge for one writer and agreeing formats, and re-checks every can't-miss item. Each row ends ANSWERED, OPEN, OUT-OF-SCOPE or IMPLEMENTATION-DETAIL.
 
 ### Repair by the panel (at most 2 rounds)
 
@@ -606,7 +331,7 @@ The debate panel repairs the design, not you alone.
    - a fix, naming the components it touches, with evidence;
    - `NEEDS-USER: <question>`, naming its kind (preference, setup fact or permission);
    - `ACCEPT-OPEN: <reason>`, when the item can stay open without leaving any requirement uncovered.
-3. **Vote.** Merge the answers per item into `repair-<round>.md`, one row per item, and send it back. Each proposer votes ACCEPT or REJECT on each fix with a one-line reason, as in Phase 5 Step 4. A fix passes with more than half the panel. Run the Phase 5 Step 5 checks on the passed fixes.
+3. **Vote.** Merge the answers per item into `repair-<round>.md`, one row per item, and send it back. Each proposer votes ACCEPT or REJECT on each fix with a one-line reason, as in Phase 5 Round 3 (`references/debate.md`). A fix passes with more than half the panel. Run the Phase 5 checks (`references/debate.md`, Step 5) on the passed fixes.
 4. **User questions.** Ask the NEEDS-USER items that a majority raised, or that no passed fix answers. Send them in one message, at most 3, each naming its kind. If no person is present, leave them open.
 5. **Apply.** Apply the passed fixes and the user's answers. If a fix adds, removes or rewires a component, run the Phase 4 Step 7 re-gate first.
 6. **Re-verify.** Send the updated design, marked with what changed, to a fresh verifier subagent with the same allowed inputs. It re-checks all of these:
@@ -630,7 +355,7 @@ Under the no-subagent fallback, play the panel yourself in each repair step, and
 
 ## Deliver
 
-First, write to the corpus (see Phase 2, What gets written, and the writing rules for the corpus in use).
+First, write to the corpus, following `references/corpus.md`.
 
 Then give the user the design in the reply. If they asked for a file or document, write it there as well.
 
