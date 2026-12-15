@@ -80,28 +80,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "rtk hook claude"
-          },
-          {
-            "type": "command",
             "command": "python3 -I {{ .chezmoi.homeDir }}/.claude/hooks/prose-tripwire.py pretool",
             "timeout": 10,
             "statusMessage": "Prose tripwire..."
-          },
-          {
-            "type": "command",
-            "command": "{{ .chezmoi.homeDir }}/.claude/skills/review-changes/bin/review-gate gate",
-            "timeout": 15
-          }
-        ]
-      },
-      {
-        "matcher": "mcp__.*(pull_request_create|create_pull_request)",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "{{ .chezmoi.homeDir }}/.claude/skills/review-changes/bin/review-gate gate",
-            "timeout": 15
           }
         ]
       }
