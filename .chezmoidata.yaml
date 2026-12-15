@@ -8,6 +8,7 @@ global:
       - "ghq"
       - "chezmoi"
       - "binutils"
+      - "bun"
       - "oh-my-posh"
       - "nvim"
       - "gh"

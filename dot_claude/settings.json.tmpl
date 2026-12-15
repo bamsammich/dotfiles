@@ -108,6 +108,11 @@
             "command": "python3 -I {{ .chezmoi.homeDir }}/.claude/hooks/prose-tripwire.py stop",
             "timeout": 15,
             "statusMessage": "Prose tripwire..."
+          },
+          {
+            "type": "command",
+            "command": "python3 -I {{ .chezmoi.homeDir }}/.claude/hooks/hook-failure-watch.py",
+            "timeout": 10
           }
         ]
       }
