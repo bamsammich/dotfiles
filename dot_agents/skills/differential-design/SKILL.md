@@ -633,6 +633,8 @@ The settler repairs the whole design at once, because a fix written for one row 
 
    ```
    A fresh verifier checked {design path} and found the items in {repair items path}. Allowed inputs: the files in {debate folder}, and web search to confirm a fact.
+   {Unless the user said that the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
+   Never write a secret value into the design or a repair file; say only where it lives.
    Read all the items before fixing any, and group the ones that share a cause. Fix the cause once. Prefer removing or simplifying a part to adding one.
    Every item ends designed. Give a fix, or, when the item turns on the user's answer, a default (the option that covers every requirement with the fewest parts) or a branch (a setup check, plus the design for each answer it can return), recorded as a decision. For each default or branch, also give `NEEDS-USER: <question>` naming its kind (preference, setup fact or permission).
    After the fixes, reread the whole design once. Every sentence that names a changed part must still be true.
@@ -668,7 +670,7 @@ First, write to the corpus (see Phase 2, What gets written, and the writing rule
 
 The working design serves the checks, with its IDs, coverage rows and ledgers. An engineer building the design needs one document that explains each mechanism with its reasons and exact settings. A writer subagent produces that document from the working files, and a fresh checker compares the two.
 
-**Where it goes.** Write it to the path the user named. Otherwise use the repository's design-document folder if it has one, and otherwise `design-document.md` in the run folder. When the repository's own design documents share a layout, use their headings and order in place of the default layout, and keep every content rule.
+**Where it goes.** Write it to the path the user named, and otherwise to `design-document.md` in the run folder. The reply gives the path. The document carries exact internal names, so only the user decides whether it goes into a repository. When the repository's own design documents share a layout, use their headings and order in place of the default layout, and keep every content rule.
 
 **Default layout,** in this order:
 
@@ -700,7 +702,7 @@ The working design serves the checks, with its IDs, coverage rows and ledgers. A
 
 ```
 You are writing the design document for a design you did not choose, debate or verify.
-Allowed inputs: this message and the files in {writer folder}. Open no other file, and write only {document path}.
+Allowed inputs: this message and the files in {writer folder}. Open no other file, use no other tool, and write only {document path}.
 The folder holds the final working design, requirements and scope, evidence packet, settlement, last verifier report, the designs that lost, and the list of open unknowns, UNVERIFIED assumptions and unconfirmed claims.
 Status: {Done status}.
 Write the document to {document path} under these rules:
