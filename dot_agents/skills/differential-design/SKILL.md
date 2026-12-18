@@ -12,7 +12,7 @@ Several independent proposers each design a solution to the user's problem from 
 3. Rank the survivors by countable complexity.
 4. Select the winner, or synthesize a design from the pieces.
 
-The proposers then rebut the chosen design and vote on each other's changes, and every change a majority passes is applied. A fresh verifier confirms that every design-level "How?" is answered and that no two parts of the design contradict each other. Gaps the verifier finds go back to the panel, which proposes fixes and votes on them. The user is asked only what agents cannot settle: their preferences, facts about their own setup, and permissions. A problem too large for one panel is split into components, each designed this way, and the components are then integrated and debated as a whole. The user gets the design.
+The proposers then propose changes to the chosen design and critique each other's changes, each working alone. One fresh agent, the settler, reads every critique, decides each change and writes the debated design. A fresh verifier confirms that every design-level "How?" is answered and that no two parts of the design contradict each other. Gaps the verifier finds go back to the settler, which repairs the whole design at once. The user is asked only what agents cannot settle: their preferences, facts about their own setup, and permissions. A problem too large for one panel is split into components, each designed this way, and the components are then integrated and debated as a whole. The user gets the design.
 
 Runs keep no design history, so no past decisions, proposals or judgments carry over.
 
@@ -23,19 +23,27 @@ The run also reads any documentation-search server it can reach, such as a docse
 ## Ground rules
 
 - **Completeness is a gate; simplicity is only a tiebreak.** A design that is simple because it skips an in-scope requirement fails. It does not win.
-- **Agents decide; the user decides only what is theirs.** The panel and you settle anything evidence or argument can settle. A question goes to the user only when the answer is one of three kinds:
+- **Agents decide; the user decides only what is theirs.** The panel, the settler and you decide anything that evidence or argument can decide. A question goes to the user only when the answer is one of three kinds:
   - their preference;
   - a fact about their own setup that no source holds;
   - their permission.
 
   Each question names its kind.
+- **Every ambiguity ends designed.** The delivered design leaves the builder nothing to decide about triggers, data, state, failure, deployment or interfaces. Each unknown ends in one of four forms.
+  - **Fact:** confirmed from a source and added to the evidence packet.
+  - **Default:** the answer is the user's and they have not given it. Take the option that covers every requirement with the fewest parts, record it as a decision, and mark it as a default the user can reverse.
+  - **Branch:** the answer is a setup fact that no source holds. Design a setup check, and the design for each answer the check can return. When one design covers every answer, use it and skip the check.
+  - **Precondition:** a permission the user must grant before the build starts.
+
+  A question about one component's internals that changes no interface and no can't-miss item is IMPLEMENTATION-DETAIL, and the builder answers it.
 - **Not-addressed words.** The following count as "not addressed" anywhere they stand in for a mechanism:
   - "later", "TODO", "TBD", "as needed", "appropriately", "suitable"
   - "handle" with no mechanism named
   - a passive sentence with no actor
 - **Isolation.**
-  - Until Phase 5, proposers never see each other's output or your leanings.
-  - The verifier never sees the proposals.
+  - Proposers never see each other's proposals or critiques, or your leanings. In Phase 5 they see the chosen design and the merged rebuttal list.
+  - The settler sees the critiques, but never the proposals.
+  - The verifier sees neither proposals nor debate files.
   - Every subagent prompt states its allowed inputs, and the subagent gets nothing else.
 - **Allowed sources.**
   - Use only the repo, corpus directory, documentation-search tools (for example a docsearch server) and web search.
@@ -46,7 +54,7 @@ The run also reads any documentation-search server it can reach, such as a docse
   - Only you write to the corpus.
   - Every line must be a fact about a public technology, with a public URL as its source.
   - Never write anything about the user's own code, systems, employer or project, and never write judgments.
-- **Working notes stay internal.** Step results and scores are your working notes. The user sees only the Checkpoint, any question a step allows, the Phase 5 debate files and tally, repair votes, and what Deliver lists.
+- **Working notes stay internal.** Step results and scores are your working notes. The user sees only the Checkpoint, any question a step allows, the Phase 5 and repair files, and what Deliver lists.
 - **No subagent tool.** If the session cannot launch subagents, play every role yourself:
   - write each proposal in full before starting the next;
   - verify last, working only from the verifier's listed inputs.
@@ -264,7 +272,7 @@ Every in-scope requirement must be owned by exactly one component.
 
 1. **Gate.** Disqualify a cut that leaves an in-scope requirement unowned or owned twice.
 2. **Score.** Count 1 point per contract, 2 per pair of components with contracts in both directions, and 3 per state item that two components write. The lowest score wins. Ties go to fewer components, then to the earlier panel seat.
-3. **Debate.** Run Phase 5 on the winning cut. Proposers may change components, contracts and order.
+3. **Debate.** Run Phase 5 on the winning cut. Rebuttals and the settler may change components, contracts and order.
 
 ### Step 3: Contract sheet
 
@@ -349,8 +357,8 @@ These count as not addressed: "later", "TODO", "TBD", "as needed", "appropriatel
 
 Return at most {cap} words, in exactly these sections:
 1. Mechanism class: one line naming the core approach.
-2. Components: C# | does | triggered by | inputs from | state/output to | on failure | deployed/changed by | R-ids or can't-miss items it serves
-3. Decisions: D# | decision | reason (choices the design depends on that no component row states)
+2. Components: C# | does | triggered by | inputs from | state/output to | on failure | deployed/changed by | tested by (kind and what the test asserts) | R-ids or can't-miss items it serves
+3. Decisions: D# | decision | reason (choices the design depends on that no component row states, including the rollout order and how to turn the design off whenever it deploys, migrates or configures anything)
 4. Coverage: one row per in-scope R: R# | C-ids / D-ids | how (a step trace naming actor, action, object)
 5. Can't-miss: every item on the list, including ones marked N/A: N/A (reason) or Mitigated-by-C#. If your design makes an N/A item relevant, say so and mitigate it.
 6. Why this design: at most 3 sentences
@@ -420,7 +428,7 @@ Then work through these steps.
 1. For each unknown, write "if X then Pa wins; if Y then Pb wins". Keep only the unknowns that flip the winner. For a single leader, write "if X the leader holds; if Y the next survivor wins".
 2. Resolve researchable unknowns yourself, or with one research subagent using the research template. Re-check any proposer-found fact against its cited source, and add confirmed facts to the packet.
 3. Ask the user only the unknowns that are theirs to answer (Ground rules), at most 3 questions in one message.
-4. Pick the lower score for every other unknown, using the Step 5 tiebreaks, and leave the unknown open. Phase 5 puts it before the panel. Do the same for the user's unknowns when no person is present.
+4. Pick the lower score for every other unknown, using the Step 5 tiebreaks, and Phase 5 puts the unknown before the panel. A user's unknown with no answer becomes a default or a branch (Ground rules, Every ambiguity ends designed).
 
 ### Step 7: Choose or synthesize
 
@@ -440,7 +448,7 @@ Then work through these steps.
 
 1. Start from the components whose coverage rows were sound, from any proposal.
 2. Cover the gaps.
-3. If you cannot cover a gap, leave it open and mark it for Phase 5, where the panel proposes fixes. Ask the user only when the gap needs their answer (Ground rules), at most 3 questions. If no person is present, leave those gaps open.
+3. If you cannot cover a gap, leave it open and mark it for Phase 5, where the panel proposes fixes. Ask the user only when the gap needs their answer (Ground rules), at most 3 questions. If no person is present, close those gaps with a default or a branch.
 
 **Re-gate.** Run Steps 2 and 3 on the whole design before verifying.
 
@@ -452,36 +460,36 @@ Then work through these steps.
 
 Run this phase at every size, right after Phase 4. Skip it only under the no-subagent fallback.
 
-Rebuttal between independent designers is the core of the method, as it is in a differential diagnosis. The proposers whose designs lost know the alternatives in detail, and they find simplifications and missed failure paths that a requirement check does not look for. In this phase they propose changes to the chosen design, vote on each other's changes, and argue with each item's authors before a final vote. Phase 6 then verifies the debated design and sends what it finds back to this panel.
+The proposers whose designs lost know the alternatives in detail, and they find simplifications and missed failure paths that a requirement check does not look for. So each one proposes changes to the chosen design and then critiques the others' changes, working alone both times. One fresh subagent, the settler, then reads every critique in full, argues each item from each side, decides it and writes the debated design. Phase 6 verifies that design and sends what it finds back to the settler.
 
 | Role | Does | Never |
 |---|---|---|
-| Proposer | Proposes changes, votes, and answers objections to its own items | Votes in round 1 on its own items |
-| Arbiter (you) | Merges and numbers items, routes messages, checks facts, tallies votes | Votes, argues for an item, or rewrites an item's text |
+| Proposer | Proposes changes, and critiques the items it did not write | Sees another proposer's critique |
+| Settler | Decides every item, writes the debated design, and repairs it in Phase 6 | Comes from the panel, or is the arbiter or a verifier |
+| Arbiter (you) | Merges and numbers items, checks facts, stages files, checks the settlement | Summarizes a critique, argues for an item, or rewrites a decision |
 
-**Panel.** Every Phase 3 proposer takes part, the Step 4 extra proposer too, whether or not its design survived. Resume each one with its own context where the session allows it, by sending a message to its agent ID. Otherwise launch it fresh on its original model, with its proposal pasted in.
+**Panel.** Every Phase 3 proposer takes part, the Step 4 extra proposer too, whether or not its design survived. Resume each one with its own context where the session allows it, by sending a message to its agent ID. Otherwise launch it fresh on its original model, with its proposal as one of its files.
 
-**Inputs.** From this phase on, a proposer may read the chosen design, requirements, can't-miss list, evidence packet and debate files. It may also read the repo, citing `file:line` for every claim about it. The rule on outside services still applies.
+**Inputs.** From this phase on, a proposer may read the chosen design, requirements, can't-miss list, evidence packet and rebuttal list. It may also read the repo, citing `file:line` for every claim about it. The rule on outside services still applies.
 
-**Files.** Keep the debate in one folder of session scratch space. Each file below is written for the user to review, so keep every one a table with one row per item.
+**Files.** Keep the debate in one folder of session scratch space, and pass file paths in prompts instead of pasting the contents. Put the chosen design, requirements, can't-miss list and evidence packet there too. Keep the proposals out of it, because the settler reads everything in the folder. Each file below is written for the user to review, so keep every one a table with one row per item.
 
-| File | Holds |
-|---|---|
-| `rebuttal-list.md` | Facts you checked, as F-a, F-b, and so on, each with its source. Then: Item, Authors, Concerns, Proposed change, Evidence and caveats. |
-| `round1-<seat>.md` | One file per proposer: Item, Vote, Reason or evidence, Question for the authors. |
-| `round2-threads.md` | New facts. Then: Item, Authors, Round 1 votes, Objections and questions for the authors, and the authors' answer. |
-| `round3-ballot.md` | New facts. Then: Item, Authors, Final text. |
-| `round3-votes.md` | Item, one column per seat, ACCEPT count, Result with the reason for any REJECT. |
+| File | Written by | Holds |
+|---|---|---|
+| `rebuttal-list.md` | Arbiter | Facts you checked, as F-a, F-b, and so on, each with its source. Then: Item, Authors, Concerns, Proposed change, Evidence and caveats. |
+| `critique-<seat>.md` | Each proposer | Item, Verdict, Reason or evidence, Stated change for an AMEND. |
+| `settlement.md` | Settler | Item, Decision, Strongest objection and its seat, Answer to that objection, Final text, Dissent. |
+| `repair-<round>.md` | Settler | Item, Verifier's reason, Fix, Parts changed. |
 
 ### Step 1: Rebuttals
 
-Send each proposer this message, with the design, requirements, can't-miss list and evidence packet:
+Send each proposer this message, with the paths of the design, requirements, can't-miss list and evidence packet:
 
 ```
-Allowed inputs from now on: this message, every debate file the arbiter sends you, read-only access to the repository, at most 40 files, and web search{, plus read-only queries to these documentation-search tools: <names>}. This replaces any earlier rule that kept you out of the repository. Cite file:line for every claim about the repository.
+Allowed inputs from now on: this message, every debate file the arbiter names, read-only access to the repository, at most 40 files, and web search{, plus read-only queries to these documentation-search tools: <names>}. This replaces any earlier rule that kept you out of the repository. Cite file:line for every claim about the repository.
 {Unless the user said that the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
-Never write a secret value into a proposed change, evidence, vote or answer; say only where it lives.
-The design the panel chose follows this message, and it may differ from yours. Propose at most 3 changes to it, each one making it simpler, closing a gap, or removing a risk. Every in-scope requirement must stay covered after your change. Do not argue for your own design as a whole.
+Never write a secret value into a proposed change, evidence or critique; say only where it lives.
+Read the chosen design at {path}. It may differ from yours. Propose at most 3 changes to it, each one making it simpler, closing a gap, or removing a risk. Every in-scope requirement must stay covered after your change. Do not argue for your own design as a whole.
 For each change return: Concerns (R, C, D or can't-miss ids) | Proposed change, naming the components it touches | Evidence (E-ids, file:line or URL) | Caveats and UNVERIFIED items.
 Return "none" if you have no change.
 ```
@@ -490,52 +498,68 @@ Then build `rebuttal-list.md`.
 
 1. Merge changes that two proposers raised on their own into one item, listing both as authors.
 2. Number the items X1, X2, and so on.
-3. Check against the source every fact an item rests on that you can check. Record each as an F-id. An item whose central fact is false stays on the list with the F-id beside it, and its author may withdraw it in round 1.
+3. Check against the source every fact an item rests on that you can check. Record each as an F-id. An item whose central fact is false stays on the list with the F-id beside it.
 4. Strike an item that would leave an in-scope requirement uncovered or would contradict a requirement, citing the R#.
 
-### Step 2: Round 1
+### Step 2: Critiques
 
-Send every proposer the list. Each votes on every item it did not write:
+Send every proposer the path of the list. Each one gives a verdict on every item it did not write, and writes its own `critique-<seat>.md`:
 
-| Vote | Meaning |
+| Verdict | Meaning |
 |---|---|
 | ACCEPT | Take the item as written. |
 | REFUTE | Reject it. Evidence is required. |
 | AMEND | Take it only with a stated change. |
 
-Any vote may carry a question for the item's authors. An author may withdraw or amend its own items.
+Wait for every critique before launching the settler. Do not read them into a summary.
 
-### Step 3: Round 2
+### Step 3: Settle
 
-Write `round2-threads.md`. Answer a question yourself, as a new F-id, when the source settles it. Send each author the rows of its own items. The author concedes, amends or defends, with evidence, and its answer becomes the item's final text.
+Launch one fresh settler on model `opus`. Keep its agent ID, because Phase 6 resumes it.
 
-- A withdrawn item leaves the ballot unless another proposer takes it over as its author in this round.
-- An amendment that changes an item's mechanism becomes a new item, authored by the proposer who wrote the amendment.
-- When the authors of one item write different final texts, both go on the ballot, as X1-a and X1-b.
+```
+You are settling a design debate. You wrote none of the proposals, items or critiques.
+Allowed inputs: this message and the files in {debate folder}. Read every critique file in full. {Web search is allowed, to check a fact that two critiques dispute.}
+{Unless the user said that the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
+Never write a secret value into the design or the settlement; say only where it lives.
 
-### Step 4: Round 3
+Work through the items in {rebuttal-list path} as a roundtable of these lenses: {each panel lens with its objective}.
+For each item:
+1. State the strongest case for it and the strongest case against it, from the lenses that disagree. Use the critics' own evidence.
+2. Decide ACCEPT, AMEND or REJECT. Weigh evidence, not the number of seats on a side.
+3. Answer every REFUTE with evidence. If you cannot, reject the item or amend it until the objection no longer applies.
+4. Record as dissent any objection that still has force after your decision.
+Then check the accepted items against each other, and resolve every conflict between them.
 
-Send every proposer the ballot. Each votes ACCEPT or REJECT on every item, its own included, with a one-line reason, and names its preferred form of any split item.
+Rules for the result:
+- Every in-scope requirement and every triggered can't-miss item stays covered.
+- The simplest complete design wins. An item that adds parts (components, places state lives, manual steps) is accepted only when it closes a named requirement or can't-miss gap that a change to an existing part cannot close.
+- A requirement the user confirmed outranks any item.
+- Mark an item NEEDS-USER only when it turns on the user's preference, setup or permission. Design it anyway: give it a default or a branch, recorded as a decision, so the design leaves nothing undecided.
+- Every component keeps a test that names its kind and what it asserts, and the decisions keep the rollout order.
+- These count as not addressed: "later", "TODO", "TBD", "as needed", "appropriately", "suitable", "handle" with no mechanism, and passive sentences with no actor.
 
-An item passes when more than half the panel accepts it. When both forms of a split item pass, the form with more ACCEPT votes wins, and a tie goes to the form more proposers preferred.
+Write {debate folder}/settlement.md as one table: Item | Decision | Strongest objection (seat) | Answer | Final text | Dissent.
+Then write the whole debated design to {debate folder}/design.md in the chosen design's format: components table, numbered decisions, coverage rows, and the list of open unknowns, UNVERIFIED assumptions and unconfirmed claims.
+Return only these: decision counts, dissents, NEEDS-USER questions and both file paths.
+```
 
-### Step 5: Check the passed list
+### Step 4: Check the settlement
 
-1. **Minority objections.** Check each REJECT reason on a passed item against the source. When one holds, write the fix the item needs beside it.
-2. **User requirements outrank votes.** A passed item that contradicts a requirement the user confirmed, or added during the debate, is struck whatever its vote.
-3. **Conflicts.** When two passed items conflict, the one with more ACCEPT votes wins. On a tie, ask the user.
+1. Every item on the list has a decision, and every REFUTE has an answer. Send a missing one back to the settler once.
+2. Check each recorded dissent against the source. When one holds, send it to the settler with the source, and let it revise the decision.
+3. A decision that contradicts a requirement the user confirmed, or added during the debate, is struck. Tell the settler to take it out of the design.
+4. Run the Phase 4 Step 7 re-gate on `design.md`. Send failing rows to the settler instead of fixing them yourself.
 
-### Step 6: Apply
+The settler's decision stands, so nothing waits for the user, except that NEEDS-USER items follow the Phase 6 rule for user questions.
 
-Apply every passed item, with its Step 5 fix, then run the Phase 4 Step 7 re-gate. The panel's vote is the decision, so nothing waits for the user. Record each struck or withdrawn item with its reason.
-
-The user sees the tally with the design at Deliver: passed items as a table of Item, Votes and Change, the Step 5 fixes, and the struck and withdrawn items. The user may reverse any applied item. A reversal counts as a requirement change, and the reversed design is verified as Phase 6 verifies any change.
+The user sees the settlement with the design at Deliver: accepted and amended items as a table of Item, Change and Dissent, and the rejected items with reasons. The user may reverse any decision. A reversal counts as a requirement change, and the reversed design is verified as Phase 6 verifies any change.
 
 Then go to Phase 6.
 
 ## Phase 6: Verify
 
-**Who verifies.** The verifier is a fresh subagent: model `sonnet` at S and M, `opus` at L and for an integration run. The only exception is the no-subagent fallback in Ground rules. The verifier must never be the context that chose or merged the design.
+**Who verifies.** The verifier is a fresh subagent: model `sonnet` at S and M, `opus` at L and for an integration run. The only exception is the no-subagent fallback in Ground rules. The verifier must never be the context that chose, merged, settled or repaired the design.
 
 **Allowed inputs, and nothing else:**
 
@@ -544,6 +568,8 @@ Then go to Phase 6.
 - final design (components, decisions, coverage);
 - evidence packet;
 - list of open unknowns, UNVERIFIED assumptions and unconfirmed claims.
+
+Copy these inputs into a fresh folder that holds nothing else, and give the verifier its path. Pasting a long evidence packet into the prompt invites copying errors.
 
 ### How-ledger rules
 
@@ -555,9 +581,11 @@ Then go to Phase 6.
   3. Where do its outputs and state go?
   4. What happens when it fails?
   5. How is it deployed or changed?
+  6. How is it tested, and what does the test assert?
 - For each in-scope requirement, one row: how is it satisfied? Answer with a step trace through C-ids and D-ids.
+- If the design deploys, migrates or configures anything, one row: in what order is it rolled out, and how is it turned off?
 
-**What counts as answered.** An answer names who acts, what they do and what they act on. It also cites an E-id, C-id or D-id, or names a file path, library or command.
+**What counts as answered.** An answer names who acts, what they do and what they act on. It also cites an E-id, C-id or D-id, or names a file path, library or command. A row that rests on a default or a branch is answered when it cites the decision that records it.
 
 A library or command citation only shows which tool is used. It is not evidence of how that tool behaves. A behavior claim needs an E-id that is not marked `unverified`.
 
@@ -590,35 +618,42 @@ A row stays OPEN if it:
 Paste the How-ledger rules subsection where the template says `{How-ledger rules}`.
 
 ```
-You are verifying a design you did not write. Allowed inputs: this message only; do not open any files or use any tools. Build its How-ledger using these rules:
+You are verifying a design you did not write. Allowed inputs: this message and the files in {verify folder}; open no other file and use no other tool. Build its How-ledger using these rules:
 {How-ledger rules}
 Mark each row ANSWERED (with its citation), OPEN, OUT-OF-SCOPE (only if the requirement list marks it so), or IMPLEMENTATION-DETAIL (with a reason). Then check consistency on every interface edge, and re-check every can't-miss item.
-{requirements and scope, can't-miss list, design, evidence packet, open unknowns / UNVERIFIED assumptions / unconfirmed claims}
+The folder holds requirements and scope, can't-miss list, design, evidence packet, and open unknowns / UNVERIFIED assumptions / unconfirmed claims.
 Return: the ledger, every OPEN row, every contradiction, every can't-miss problem.
 ```
 
-### Repair by the panel (at most 2 rounds)
+### Repair by the settler (at most 3 rounds)
 
-The debate panel repairs the design, not you alone.
+The settler repairs the whole design at once, because a fix written for one row alone often contradicts another row.
 
-1. **Items.** Turn each OPEN row, contradiction and can't-miss problem into a repair item, V1, V2 and so on, quoting the verifier's reason. Fix an item yourself only when the fix changes no mechanism, as with a rename, a missing citation, or wording that replaces a not-addressed word. Record each such fix.
-2. **Answers.** Send the remaining items to the Phase 5 panel, with the same inputs as in Phase 5. Each proposer answers every item with one of these:
-   - a fix, naming the components it touches, with evidence;
-   - `NEEDS-USER: <question>`, naming its kind (preference, setup fact or permission);
-   - `ACCEPT-OPEN: <reason>`, when the item can stay open without leaving any requirement uncovered.
-3. **Vote.** Merge the answers per item into `repair-<round>.md`, one row per item, and send it back. Each proposer votes ACCEPT or REJECT on each fix with a one-line reason, as in Phase 5 Step 4. A fix passes with more than half the panel. Run the Phase 5 Step 5 checks on the passed fixes.
-4. **User questions.** Ask the NEEDS-USER items that a majority raised, or that no passed fix answers. Send them in one message, at most 3, each naming its kind. If no person is present, leave them open.
-5. **Apply.** Apply the passed fixes and the user's answers. If a fix adds, removes or rewires a component, run the Phase 4 Step 7 re-gate first.
-6. **Re-verify.** Send the updated design, marked with what changed, to a fresh verifier subagent with the same allowed inputs. It re-checks all of these:
+1. **Items.** Turn each OPEN row, contradiction and can't-miss problem into a repair item, V1, V2 and so on, quoting the verifier's reason. Fix an item yourself only when the fix changes no mechanism, as with a missing citation. Record each such fix.
+2. **Repair.** Resume the settler by its agent ID where the session allows it. Otherwise launch a fresh one on model `opus` with the same files. Send it this message:
+
+   ```
+   A fresh verifier checked {design path} and found the items in {repair items path}. Allowed inputs: the files in {debate folder}, and web search to confirm a fact.
+   {Unless the user said that the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
+   Never write a secret value into the design or a repair file; say only where it lives.
+   Read all the items before fixing any, and group the ones that share a cause. Fix the cause once. Prefer removing or simplifying a part to adding one.
+   Every item ends designed. Give a fix, or, when the item turns on the user's answer, a default (the option that covers every requirement with the fewest parts) or a branch (a setup check, plus the design for each answer it can return), recorded as a decision. For each default or branch, also give `NEEDS-USER: <question>` naming its kind (preference, setup fact or permission).
+   After the fixes, reread the whole design once. Every sentence that names a changed part must still be true.
+   Update {design path} in place, and write {debate folder}/repair-{round}.md as one table: Item | Verifier's reason | Fix | Parts changed.
+   Return only: the parts changed, each default or branch with its NEEDS-USER question, and the facts you confirmed with their URLs.
+   ```
+3. **User questions.** Ask the NEEDS-USER items in one message, at most 3, each naming its kind. If no person is present, the defaults and branches stand. An answer that differs from a default is a requirement change, verified as any change is.
+4. **Check.** If a fix adds, removes or rewires a component, run the Phase 4 Step 7 re-gate.
+5. **Re-verify.** Send the updated design, marked with what changed, to a fresh verifier subagent with the same allowed inputs. It re-checks all of these:
    - rows that were OPEN;
    - reported contradictions and can't-miss problems;
    - all rows of a changed component;
    - requirement rows whose trace passes through a changed component or decision;
    - interface edges that touch a changed component.
-7. **Limit.** Anything still open after 2 rounds stays open.
-8. **Fallback.** If a re-gate falls back to a different survivor during repair, run Phase 5 on that survivor, then restart verification. The repair-round count does not reset.
+6. **Limit.** Run another round only while each round leaves fewer items than the round before, and never more than 3. Anything still open after that stays open, and the design is Incomplete.
+7. **Fallback.** If a re-gate falls back to a different survivor during repair, run Phase 5 on that survivor, then restart verification. The repair-round count does not reset.
 
-Under the no-subagent fallback, play the panel yourself in each repair step, and say so in Deliver.
+Under the no-subagent fallback, play the settler yourself in each repair step, and say so in Deliver.
 
 ### Done
 
@@ -630,14 +665,75 @@ Under the no-subagent fallback, play the panel yourself in each repair step, and
 
 ## Deliver
 
-First, write to the corpus (see Phase 2, What gets written, and the writing rules for the corpus in use).
+First, write to the corpus (see Phase 2, What gets written, and the writing rules for the corpus in use). Then write the design document, have it checked, and reply.
 
-Then give the user the design in the reply. If they asked for a file or document, write it there as well.
+### Design document
+
+The working design serves the checks, with its IDs, coverage rows and ledgers. An engineer building the design needs one document that explains each mechanism with its reasons and exact settings. A writer subagent produces that document from the working files, and a fresh checker compares the two.
+
+**Where it goes.** Write it to the path the user named, and otherwise to `design-document.md` in the debate folder, in session scratch space, never in the repository's checkout. The reply gives the path. The document carries exact internal names, so only the user decides whether it goes into a repository. When the repository's own design documents share a layout, use their headings and order in place of the default layout, and keep every content rule.
+
+**Default layout,** in this order:
+
+| Section | Content |
+|---|---|
+| Title and status | One line under the title: the Done status, and what the design relates to, such as an issue, a pull request or an earlier design, when the working files name one. |
+| Problem | What fails or is missing today, for whom, and why it matters now. No solution. |
+| Requirements | Plain bullets, one testable statement each, with no numbers. Out-of-scope items follow under their own line, each with its reason. |
+| Solution | Two or three paragraphs on the whole design, then an architecture diagram and a sequence diagram of the main flow, both in mermaid. |
+| One section per mechanism | Each named for what the mechanism does or guarantees, such as "Uploads resume after a dropped connection", never for a component alone. |
+| Configuration and rollout | The settings, migration, deployment order and switch-off steps that the working files state. Omit it when they state none. |
+| Defaults and setup checks | A table of each default the user can reverse, with what it chose and what else would also meet the requirements. A second table of each setup check, with its answers and the design branch for each. Then any precondition. |
+| Open questions | A table of Claim and If false, with one row for every UNVERIFIED assumption, unconfirmed claim and open row that remains. Omit it when none remains. |
+| Alternatives considered | Bullets: each design the panel weighed, and why it lost. |
+
+**Mechanism sections.** Each section explains one mechanism from start to finish: what triggers it, what it reads and writes and where that lives, what happens when it fails, and why it works this way. The reason sits beside each choice. A mechanism that spans several components gets one section, not a piece in each. The section ends with the tests that the working files name for it, each with its kind (unit, integration or manual) and what it asserts. A mechanism with no named test gets a row in Open questions instead.
+
+**Content rules.**
+
+- Every statement traces to a working file. The writer's own knowledge never fills a gap, whether a test, a rollout step, a reason or background for the Problem section. A gap becomes a row in Open questions.
+- No IDs from the run, such as requirement, component, decision, evidence or repair IDs. Refer to another part of the design by its section name.
+- Carry every exact detail from the working design: each command, setting, value, path, name, limit, version and ordering, in code formatting. A lost detail is an error, even when the prose reads better without it.
+- Reasoning goes in full paragraphs. Facts that share a shape, such as mappings, limits, steps, columns and events, go in tables. Bullets are for requirements and alternatives only.
+- The document changes nothing in the design. A flaw found while writing goes into Open questions, never into a silent fix.
+- No process: scores, panel, debate, settlement and verification stay out of the document. The reply reports them.
+- Length follows scope: every mechanism the build needs, each explained once, and nothing else.
+
+**Writer.** Write `alternatives.md`: for each proposal not chosen, its approach in one line and why it lost, whether at the gate, at can't-miss, on score or on a discriminating fact. Copy it into a fresh folder with the final working design, requirements and scope, evidence packet, settlement, last verifier report and open-items list. Launch a writer subagent on model `opus`, keep its agent ID, and send it this message, with the Default layout, Mechanism sections and Content rules pasted where it says `{document rules}`:
+
+```
+You are writing the design document for a design you did not choose, debate or verify.
+Allowed inputs: this message and the files in {writer folder}. Open no other file, use no other tool, and write only {document path}.
+The folder holds the final working design, requirements and scope, evidence packet, settlement, last verifier report, the designs that lost, and the list of open unknowns, UNVERIFIED assumptions and unconfirmed claims.
+Status: {Done status}.
+Write the document to {document path} under these rules:
+{document rules}
+{Repository conventions, if any: the headings and order of its design documents.}
+Return only the path and word count, then each flaw you found in the design while writing, with the Open questions row you gave it.
+```
+
+**Check.** Copy the document and the writer's input files into a fresh folder. Launch a fresh checker on the verifier's model for this size, and send it this message:
+
+```
+You are checking a design document against the working files it was written from. You wrote neither.
+Allowed inputs: this message and the files in {check folder}. Open no other file, and use no other tool.
+Read every working file in full, then the document. Return four lists, and nothing else. Each item quotes the document and the working text it differs from.
+- CHANGED: a fact, value or ordering that differs from the working design.
+- ADDED: a claim, step or component that no working file supports.
+- LOST: an exact detail, mechanism, test, open item or out-of-scope reason that the document omits.
+- UNCLEAR: a sentence that an engineer could read two ways.
+```
+
+Resume the writer by its agent ID, or launch a fresh one with the same folder, and send it all four lists once. It fixes each item, or rejects it with a reason. Report the rejected items in the reply.
+
+Under the no-subagent fallback, write and check the document yourself, and say so in the reply.
+
+### Reply
 
 Include:
 
-1. **The design:** components table and decisions list, plus a few lines on how it works.
-2. **Requirements:** the list with scope tags and out-of-scope reasons; any changes from Step 1; whether the user confirmed them.
+1. **The design:** the document's path and status, plus a few lines on how it works.
+2. **Requirements:** any changes from Step 1, and whether the user confirmed them. The list itself is in the document.
 3. **Status:**
    - complete, complete (single-context), or incomplete;
    - any open rows, contradictions or can't-miss problems;
@@ -647,7 +743,7 @@ Include:
    - any decisive gate or can't-miss outcome;
    - one line on what would have to be true for the runner-up to win.
 5. **Panel notes:** mention a single-model panel here if that happened.
-6. **Debate and repair:** debate folder, applied items with their votes, struck or withdrawn items with reasons, and each repair round's votes. Say that the user may reverse any applied item.
+6. **Debate and repair:** debate folder, accepted and amended items with any dissent, rejected items with reasons, and what each repair round changed. Say that the user may reverse any decision.
 7. **Decomposition,** at size XL: the contract sheet, each component's status, and the integration status. The overall status is the lowest of these.
 8. **Corpus:**
    - If the corpus directory was temporary, send the domain files that changed this run, and say that attaching them next time carries the knowledge forward.
