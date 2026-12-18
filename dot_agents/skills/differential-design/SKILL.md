@@ -521,6 +521,7 @@ Launch one fresh settler on model `opus`. Keep its agent ID, because Phase 6 res
 You are settling a design debate. You wrote none of the proposals, items or critiques.
 Allowed inputs: this message and the files in {debate folder}. Read every critique file in full. {Web search is allowed, to check a fact that two critiques dispute.}
 {Unless the user said that the project is public: queries to any outside service, including web search, may contain only generic technology terms, never internal names, hostnames, paths or code.}
+Never write a secret value into the design or the settlement; say only where it lives.
 
 Work through the items in {rebuttal-list path} as a roundtable of these lenses: {each panel lens with its objective}.
 For each item:
@@ -670,7 +671,7 @@ First, write to the corpus (see Phase 2, What gets written, and the writing rule
 
 The working design serves the checks, with its IDs, coverage rows and ledgers. An engineer building the design needs one document that explains each mechanism with its reasons and exact settings. A writer subagent produces that document from the working files, and a fresh checker compares the two.
 
-**Where it goes.** Write it to the path the user named, and otherwise to `design-document.md` in the run folder. The reply gives the path. The document carries exact internal names, so only the user decides whether it goes into a repository. When the repository's own design documents share a layout, use their headings and order in place of the default layout, and keep every content rule.
+**Where it goes.** Write it to the path the user named, and otherwise to `design-document.md` in the debate folder, in session scratch space, never in the repository's checkout. The reply gives the path. The document carries exact internal names, so only the user decides whether it goes into a repository. When the repository's own design documents share a layout, use their headings and order in place of the default layout, and keep every content rule.
 
 **Default layout,** in this order:
 
