@@ -10,6 +10,16 @@ tap {{ . | quote }}, trusted: true
 {{- end }}
 {{- end }}
 
+{{- if eq .profile "personal" }}
+
+# ----- OPENCODE -----
+# Settings are in ~/.config/opencode.
+tap "anomalyco/tap", trusted: true
+tap "openclaw/tap", trusted: true
+brew "anomalyco/tap/opencode-v2"
+brew "openclaw/tap/peekaboo"
+{{- end }}
+
 # ----- FORMULAE -----
 # source: {{ .chezmoi.sourceDir }}/.chezmoidata.yaml
 {{- range (.global.homebrew.brews | uniq | sortAlpha) }}

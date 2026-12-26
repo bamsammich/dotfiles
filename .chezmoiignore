@@ -42,3 +42,9 @@ Library/**
 {{ end }}
 
 **/__pycache__/**
+
+{{/* ===== OpenCode: personal Macs only ===== */}}
+{{ if or (ne .chezmoi.os "darwin") (ne .profile "personal") }}
+.config/opencode/**
+.local/bin/opencode
+{{ end }}

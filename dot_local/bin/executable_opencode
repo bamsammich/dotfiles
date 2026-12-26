@@ -1,0 +1,9 @@
+#!/bin/sh
+# Runs OpenCode with some credential stores locked. An agent here has the same
+# access as the person logged in, and a rule on command text cannot stop a
+# script from opening a file. The macOS sandbox applies to every process that
+# OpenCode starts.
+#
+# The lock does not cover apps that an agent drives through computer use.
+exec /usr/bin/sandbox-exec -D HOME="$HOME" -f "$HOME/.config/opencode/locked.sb" \
+  /opt/homebrew/bin/opencode "$@"

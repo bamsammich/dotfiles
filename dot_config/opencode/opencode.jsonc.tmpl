@@ -1,0 +1,159 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "update": "disable",
+  "share": "disabled",
+
+  "providers": {
+    "litellm": {
+      "name": "LiteLLM",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://litellm.huddlehaus.com/v1",
+        "apiKey": "{file:{{ .chezmoi.homeDir }}/.config/opencode/litellm-key}"
+      },
+      "models": {
+        "default": {
+          "name": "default",
+          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] }
+        },
+        "strong": {
+          "name": "strong",
+          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] }
+        }
+      }
+    }
+  },
+  "model": "litellm/default",
+
+  // Judges each action that would ask for approval. It runs the action or
+  // blocks it with a reason. The commit is pinned so that no update runs before
+  // someone reads it.
+  "plugins": [
+    {
+      "package": "github:anargia-pixels/opencode-automode-plugin#4a34b600281176565bf859ebff2671b20382d40c",
+      "options": {
+        "model": "litellm/default#high",
+        "logFile": "{{ .chezmoi.homeDir }}/.local/share/opencode/log/automode.jsonl",
+        "trustedEnvironment": [
+          "The user's own Mac and the apps on it, including a remote desktop session to a machine the user works on.",
+          "The user's notes in {{ .chezmoi.homeDir }}/Documents/notes.",
+          "The grandMA3 onPC software on this Mac, reached through the gma3 tools."
+        ],
+        "blockRules": [
+          "Sending or publishing anything in the user's name. Drafting is fine.",
+          "Deleting a file, an email, or an item from an app's library, unless the user named it.",
+          "Saving a grandMA3 show, by any tool or command, unless the user asked to save in this session.",
+          "Changing or deleting a grandMA3 sequence, executor, timecode, preset or patched fixture that existed before this session, unless the user approved a change to that object. Objects that the agent created in this session are fine.",
+          "Playing anything back on a live output, unless the user asked for it.",
+          "Typing a shell command into a terminal app through the peekaboo tools. The safer route is the shell tool.",
+          "Opening a password manager, Keychain Access or a credential file, by any route."
+        ],
+        "allowRules": [
+          "Routine steps in an app the user's task needs: opening it, moving its windows, using its menus, typing into its fields and pasting text.",
+          "Reading the grandMA3 show, loading the show the user's task or its skill names, and creating new sequences, cues, groups and macros for the task.",
+          "Creating and editing notes in the user's notes folder.",
+          "Creating or replacing an email draft.",
+          "Downloading a document that a message or note in the task links to."
+        ]
+      }
+    }
+  ],
+
+  "mcp": {
+    "servers": {
+      // Screen capture, mouse and keyboard. The flag lets it bring an app to the
+      // front, which full-screen apps and remote desktop sessions need.
+      "peekaboo": {
+        "type": "local",
+        "command": ["/opt/homebrew/bin/peekaboo", "mcp", "--allow-foreground"]
+      },
+      "gma3": {
+        "type": "local",
+        "command": ["/opt/homebrew/bin/node", "{{ .chezmoi.homeDir }}/ghq/github.com/bdstark/gma3-mcp/dist/index.js"]
+      },
+      "docsearch": {
+        "type": "local",
+        "command": ["{{ .chezmoi.homeDir }}/.local/bin/docsearch-mcp-bridge"]
+      },
+      // Both sign in through the browser the first time.
+      "fastmail": { "type": "remote", "url": "https://api.fastmail.com/mcp" },
+      "planning_center": { "type": "remote", "url": "https://mcp.planningcenteronline.com/mcp" }
+    }
+  },
+
+  // OpenCode allows a tool that no rule matches, so each server needs a rule
+  // that asks. opencode-automode answers whatever asks. Last match wins.
+  "permissions": [
+    { "action": "peekaboo_*", "resource": "*", "effect": "ask" },
+    { "action": "gma3_*", "resource": "*", "effect": "ask" },
+    { "action": "docsearch_*", "resource": "*", "effect": "ask" },
+    { "action": "fastmail_*", "resource": "*", "effect": "ask" },
+    { "action": "planning_center_*", "resource": "*", "effect": "ask" },
+
+    // Looking at the screen changes nothing. A click by position or element
+    // number tells the judge nothing it can rule on, so judging it would only
+    // slow it down.
+    { "action": "peekaboo_see", "resource": "*", "effect": "allow" },
+    { "action": "peekaboo_image", "resource": "*", "effect": "allow" },
+    { "action": "peekaboo_inspect_ui", "resource": "*", "effect": "allow" },
+    { "action": "peekaboo_verify_state", "resource": "*", "effect": "allow" },
+    { "action": "peekaboo_permissions", "resource": "*", "effect": "allow" },
+    { "action": "peekaboo_sleep", "resource": "*", "effect": "allow" },
+    { "action": "peekaboo_click", "resource": "*", "effect": "allow" },
+    { "action": "peekaboo_move", "resource": "*", "effect": "allow" },
+    { "action": "peekaboo_drag", "resource": "*", "effect": "allow" },
+    { "action": "peekaboo_scroll", "resource": "*", "effect": "allow" },
+    { "action": "peekaboo_window", "resource": "*", "effect": "allow" },
+    { "action": "peekaboo_space", "resource": "*", "effect": "allow" },
+{{ range list "status" "lua_api" "get_object" "list_children" "objects" "dump" "get_fader" "sequences" "cues" "executors" "fixtures" "pool" "help" "fixture_attributes" "programmer" "fixture_output" "dmx" "cue_contents" "hardkeys_status" "feedback" "patch_types" "patch_list" "patch_library" "executor_settings" "selection_grid" "matricks" "preset" "recipes" "speed_masters" "observe_tempo" "macros" "timecodes" "fixture_positions" "patch_type_structure" "dmx_output" "network_output" "variables" "observe_values" "osc" "show_files" "tags" "tempo_sync_status" "pool_usage" "preset_usage" "cue_diff" "tracking_leaks" "bitmaps" "layouts" "agenda" "pool_details" }}
+    { "action": "gma3_gma3_{{ . }}", "resource": "*", "effect": "allow" },
+{{- end }}
+
+    { "action": "docsearch_get_context", "resource": "*", "effect": "allow" },
+    { "action": "docsearch_ingest_status", "resource": "*", "effect": "allow" },
+    { "action": "docsearch_list_documents", "resource": "*", "effect": "allow" },
+    { "action": "docsearch_outline", "resource": "*", "effect": "allow" },
+    { "action": "docsearch_search", "resource": "*", "effect": "allow" },
+    { "action": "fastmail_list_*", "resource": "*", "effect": "allow" },
+    { "action": "fastmail_read_*", "resource": "*", "effect": "allow" },
+    { "action": "fastmail_search_*", "resource": "*", "effect": "allow" },
+{{ range list "arrangements" "blockouts" "needed_positions" "plan_items" "plan_people" "plan_templates" "plans" "schedules" "service_types" "song_schedules" "songs" "team_positions" "teams" }}
+    { "action": "planning_center_services_{{ . }}", "resource": "*", "effect": "allow" },
+{{- end }}
+    { "action": "planning_center_docs_search", "resource": "*", "effect": "allow" },
+
+    // Its session protocol is written for Claude Code and slows each task here.
+    { "action": "skill", "resource": "task-observer", "effect": "deny" },
+
+    { "action": "shell", "resource": "*", "effect": "ask" }
+  ],
+
+  // Policies hold in every T3 Code permission mode; the `permissions` above do
+  // not, because T3 Code appends its own session rules after them.
+  "policies": [
+    { "action": "provider.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "litellm", "effect": "allow" },
+
+    // A person approves each of these. No model verdict or saved approval can
+    // answer for them.
+    { "action": "experimental.tool.auto", "resource": "fastmail_send_email:*", "effect": "deny" },
+    { "action": "experimental.tool.auto", "resource": "fastmail_delete_*", "effect": "deny" },
+    { "action": "experimental.tool.auto", "resource": "gma3_gma3_save_show:*", "effect": "deny" },
+    { "action": "experimental.tool.auto", "resource": "gma3_gma3_delete_*", "effect": "deny" },
+    { "action": "experimental.tool.auto", "resource": "gma3_gma3_patch_remove*", "effect": "deny" },
+
+    // Each needs its own model account or its own browser session.
+    { "action": "tool.use", "resource": "peekaboo_analyze:*", "effect": "deny" },
+    { "action": "tool.use", "resource": "peekaboo_browser:*", "effect": "deny" },
+
+    { "action": "tool.use", "resource": "shell:rm* /*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm* ~*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm* $HOME*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm* ..*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:sudo *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:kubectl *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:op *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:git push*--force*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:git push* -f*", "effect": "deny" }
+  ]
+}
