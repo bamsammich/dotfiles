@@ -1,0 +1,31 @@
+(version 1)
+(allow default)
+
+; Credentials that no agent task needs. In ~/.ssh, config, known_hosts and
+; public keys stay readable.
+(deny file-read* file-write*
+  (subpath (string-append (param "HOME") "/.kube"))
+  (subpath (string-append (param "HOME") "/.aws"))
+  (subpath (string-append (param "HOME") "/.config/chezmoi"))
+  (subpath (string-append (param "HOME") "/.config/gcloud"))
+  (subpath (string-append (param "HOME") "/.config/gh"))
+  (subpath (string-append (param "HOME") "/.config/op"))
+  (subpath (string-append (param "HOME") "/.config/sops"))
+  (subpath (string-append (param "HOME") "/.config/unifi-mcp"))
+  (subpath (string-append (param "HOME") "/.t3/userdata/secrets"))
+  (subpath (string-append (param "HOME") "/Library/Keychains"))
+  (subpath (string-append (param "HOME") "/Library/Group Containers/2BUA8C4S2C.com.1password"))
+  (literal (string-append (param "HOME") "/.claude.json"))
+  (literal (string-append (param "HOME") "/.ssh/id"))
+  (regex #"/\.ssh/id_[^/.]*$")
+  (subpath (string-append (param "HOME") "/.ssh/agent")))
+
+; The SSH agent hands out signatures without exposing the key file.
+(deny network-outbound
+  (regex #"^/private/(var/run|tmp)/com\.apple\.launchd\.[^/]+/Listeners$")
+  (subpath (string-append (param "HOME") "/.ssh/agent"))
+  (subpath (string-append (param "HOME") "/Library/Group Containers/2BUA8C4S2C.com.1password")))
+
+; The 1Password command line tool.
+(deny process-exec
+  (regex #"/op$"))
