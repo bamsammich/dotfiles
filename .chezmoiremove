@@ -28,3 +28,10 @@
 .claude/skills/design-system
 .claude/skills/slides
 .claude/skills/ui-styling
+
+# The review-changes skill, its reviewer agents and their policy were retired.
+.claude/skills/review-changes
+.claude/agents/security-reviewer.md
+.claude/agents/staff-reviewer.md
+.claude/agents/intent-reviewer.md
+.claude/review-gate-policy.json
